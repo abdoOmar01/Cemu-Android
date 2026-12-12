@@ -27,13 +27,23 @@ static void LattePerformanceMonitor_sampleLoad(double fps)
 		float gpuWait = LattePerformanceMonitor_ratioToPercent(gpuThreadWait - load.lastGpuThreadWaitHostGPU, elapsed);
 		performanceMonitor.stats.gpuThreadWaitHostGPU = gpuWait;
 		performanceMonitor.stats.gpuThreadBusy = std::max(0.0f, 100.0f - gpuIdle - gpuWait);
+		for (size_t i = 0; i < (size_t)LatteGPUWaitReason::Count; i++)
+		{
+			uint64 value = load.gpuWaitByReason[i].get();
+			performanceMonitor.stats.gpuWaitByReason[i] = LattePerformanceMonitor_ratioToPercent(value - load.lastGpuWaitByReason[i], elapsed);
+			load.lastGpuWaitByReason[i] = value;
+		}
 		// write the breakdown to the log every 15 seconds so that bottlenecks can be diagnosed from a log file
 		uint32 tickCount = GetTickCount();
 		if (fps > 0.0 && (tickCount - load.lastLogTime) >= 15000)
 		{
 			load.lastLogTime = tickCount;
-			cemuLog_log(LogType::Force, "Perf: {:.1f} FPS | emulated main CPU busy {:.0f}% | GPU thread busy {:.0f}%, waiting for host GPU {:.0f}%",
-				fps, performanceMonitor.stats.mainCoreBusy, performanceMonitor.stats.gpuThreadBusy, performanceMonitor.stats.gpuThreadWaitHostGPU);
+			const auto& waits = performanceMonitor.stats.gpuWaitByReason;
+			cemuLog_log(LogType::Force, "Perf: {:.1f} FPS | emulated main CPU busy {:.0f}% | GPU thread busy {:.0f}%, waiting for host GPU {:.0f}% (previous frame {:.0f}%, queries {:.0f}%, readback {:.0f}%, buffers full {:.0f}%, present {:.0f}%, other {:.0f}%) | per frame: {} render passes, {} submits, {} self-dependency breaks, {} barriers",
+				fps, performanceMonitor.stats.mainCoreBusy, performanceMonitor.stats.gpuThreadBusy, performanceMonitor.stats.gpuThreadWaitHostGPU,
+				waits[(size_t)LatteGPUWaitReason::PreviousFrame], waits[(size_t)LatteGPUWaitReason::OcclusionQuery], waits[(size_t)LatteGPUWaitReason::TextureReadback],
+				waits[(size_t)LatteGPUWaitReason::BufferFull], waits[(size_t)LatteGPUWaitReason::Present], waits[(size_t)LatteGPUWaitReason::Other],
+				performanceMonitor.stats.renderPassesPerFrame, performanceMonitor.stats.submitsPerFrame, performanceMonitor.stats.selfDependencyBreaksPerFrame, performanceMonitor.stats.barriersPerFrame);
 		}
 	}
 	load.lastSampleTick = nowTick;
@@ -184,6 +194,13 @@ void LattePerformanceMonitor_frameEnd()
 
 void LattePerformanceMonitor_frameBegin()
 {
+	// keep the counts of the finished frame for the log
+	performanceMonitor.stats.renderPassesPerFrame = performanceMonitor.vk.numBeginRenderpassPerFrame.get();
+	performanceMonitor.stats.submitsPerFrame = performanceMonitor.vk.numSubmitsPerFrame.get();
+	performanceMonitor.stats.selfDependencyBreaksPerFrame = performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.get();
+	performanceMonitor.stats.barriersPerFrame = performanceMonitor.vk.numDrawBarriersPerFrame.get();
+	performanceMonitor.vk.numSubmitsPerFrame.reset();
+	performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.reset();
 	performanceMonitor.vk.numDrawBarriersPerFrame.reset();
 	performanceMonitor.vk.numBeginRenderpassPerFrame.reset();
 	performanceMonitor.vk.numDirectBufferUploads.reset();

@@ -474,6 +474,7 @@ void VulkanRenderer::uniformData_updateUniformVars(uint32 shaderStageIndex, Latt
 						break;
 					}
 				}
+				LattePerfStatWaitReasonScope waitReason(LatteGPUWaitReason::BufferFull);
 				WaitForNextFinishedCommandBuffer();
 			}
 		};
@@ -1231,6 +1232,8 @@ void VulkanRenderer::draw_setRenderPass()
 			sync_inputTexturesChanged();
 		return;
 	}
+	if (overridePassReuse && m_state.activeRenderpassFBO == fboVk)
+		performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.increment();
 	draw_endRenderPass();
 	if (m_state.descriptorSetsChanged)
 		sync_inputTexturesChanged();
@@ -1341,6 +1344,11 @@ void VulkanRenderer::draw_beginSequence()
 
 	// apply render target
 	LatteMRT::ApplyCurrentState();
+
+	// a postponed submit can happen now if this draw uses a different framebuffer (the current render pass would end anyway)
+	// no state for this draw has been recorded into the command buffer yet
+	if (m_submitPendingAtRenderPassEnd && (m_state.activeRenderpassFBO == nullptr || m_state.activeRenderpassFBO != m_state.activeFBO))
+		SubmitCommandBuffer();
 
 	// viewport and scissor box
 	LatteRenderTarget_updateViewport();
@@ -1732,7 +1740,13 @@ void VulkanRenderer::draw_endSequence()
 	m_recordedDrawcalls++;
 	if (m_recordedDrawcalls >= m_submitThreshold || hasReadback)
 	{
-		SubmitCommandBuffer();
+		// on tile based GPUs (Mali, Adreno) ending a render pass in the middle means storing all tiles to memory and loading them again
+		// if the submit is only caused by the number of draws, postpone it until the render pass ends anyway (up to a limit)
+		bool isTileBasedGPU = GetVendor() == GfxVendor::ARM || GetVendor() == GfxVendor::Qualcomm;
+		if (isTileBasedGPU && !hasReadback && !m_submitRequestedSoon && m_state.activeRenderpassFBO != nullptr && m_recordedDrawcalls < m_submitThreshold * 4)
+			m_submitPendingAtRenderPassEnd = true;
+		else
+			SubmitCommandBuffer();
 	}
 }
 

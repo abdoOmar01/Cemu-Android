@@ -2104,7 +2104,9 @@ void VulkanRenderer::WaitForNextFinishedCommandBuffer()
 	// wait on least recently submitted command buffer
 	uint64 waitStart = LattePerfStatAccumulator::now();
 	VkResult result = vkWaitForFences(m_logicalDevice, 1, &m_cmd_buffer_fences[m_commandBufferSyncIndex], true, UINT64_MAX);
-	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(waitStart);
+	uint64 waitTicks = LattePerfStatAccumulator::now() - waitStart;
+	performanceMonitor.load.gpuThreadWaitHostGPU.add(waitTicks);
+	performanceMonitor.load.gpuWaitByReason[(size_t)t_latteGPUWaitReason].add(waitTicks);
 	if (result == VK_TIMEOUT)
 	{
 		cemuLog_log(LogType::Force, "vkWaitForFences: Returned VK_TIMEOUT on infinite fence");
@@ -2158,6 +2160,7 @@ void VulkanRenderer::SubmitCommandBuffer(VkSemaphore signalSemaphore, VkSemaphor
 	submitInfo.pWaitSemaphores = waitSemArray;
 
 	const VkResult result = vkQueueSubmit(m_graphicsQueue, 1, &submitInfo, m_cmd_buffer_fences[m_commandBufferIndex]);
+	performanceMonitor.vk.numSubmitsPerFrame.increment();
 	if (result != VK_SUCCESS)
 		UnrecoverableError(fmt::format("failed to submit command buffer. Error {}", result).c_str());
 	m_numSubmittedCmdBuffers++;
@@ -2171,6 +2174,7 @@ void VulkanRenderer::SubmitCommandBuffer(VkSemaphore signalSemaphore, VkSemaphor
 	{
 		// force wait for the next command buffer
 		cemuLog_logDebug(LogType::Force, "Vulkan: Waiting for available command buffer...");
+		LattePerfStatWaitReasonScope waitReason(LatteGPUWaitReason::BufferFull);
 		WaitForNextFinishedCommandBuffer();
 	}
 	m_cmdBufferUniformRingbufIndices[nextCmdBufferIndex] = m_cmdBufferUniformRingbufIndices[m_commandBufferIndex];
@@ -2201,12 +2205,15 @@ void VulkanRenderer::SubmitCommandBuffer(VkSemaphore signalSemaphore, VkSemaphor
 	m_recordedDrawcalls = 0;
 	m_submitThreshold = 300;
 	m_submitOnIdle = false;
+	m_submitRequestedSoon = false;
+	m_submitPendingAtRenderPassEnd = false;
 }
 
 // submit within next 10 drawcalls
 void VulkanRenderer::RequestSubmitSoon()
 {
 	m_submitThreshold = std::min(m_submitThreshold, m_recordedDrawcalls + 10);
+	m_submitRequestedSoon = true;
 }
 
 // command buffer will be submitted when GPU has no more commands to process or when threshold is reached
@@ -3086,7 +3093,10 @@ void VulkanRenderer::SwapBuffer(bool mainWindow)
 	cemu_assert_debug(m_numSubmittedCmdBuffers > 0);
 
 	// wait for the previous frame to finish rendering
-	WaitCommandBufferFinished(m_commandBufferIDOfPrevFrame);
+	{
+		LattePerfStatWaitReasonScope waitReason(LatteGPUWaitReason::PreviousFrame);
+		WaitCommandBufferFinished(m_commandBufferIDOfPrevFrame);
+	}
 	m_commandBufferIDOfPrevFrame = currentFrameCmdBufferID;
 
 	chainInfo.WaitAvailableFence();
@@ -3118,6 +3128,7 @@ void VulkanRenderer::SwapBuffer(bool mainWindow)
 			uint64 presentWaitStart = LattePerfStatAccumulator::now();
 			vkWaitForPresentKHR(m_logicalDevice, chainInfo.m_swapchain, waitFrameId, 40'000'000);
 			performanceMonitor.load.gpuThreadWaitHostGPU.addSince(presentWaitStart);
+			performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(presentWaitStart);
 			chainInfo.m_queueDepth--;
 		}
 	}
@@ -3125,6 +3136,7 @@ void VulkanRenderer::SwapBuffer(bool mainWindow)
 	uint64 presentStart = LattePerfStatAccumulator::now();
 	VkResult result = vkQueuePresentKHR(m_presentQueue, &presentInfo);
 	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(presentStart);
+	performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(presentStart);
 	if (result < 0 && result != VK_ERROR_OUT_OF_DATE_KHR)
 	{
 		throw std::runtime_error(fmt::format("Failed to present image: {}", result));
@@ -4164,6 +4176,14 @@ void VulkanRenderer::AppendOverlayDebugInfo()
 	ImGui::Text("BeginRP/f      %u", performanceMonitor.vk.numBeginRenderpassPerFrame.get());
 	ImGui::Text("DirectUpl/f    %u", performanceMonitor.vk.numDirectBufferUploads.get());
 	ImGui::Text("Barriers/f     %u", performanceMonitor.vk.numDrawBarriersPerFrame.get());
+	ImGui::Text("Submits/f      %u", performanceMonitor.stats.submitsPerFrame);
+	ImGui::Text("SelfDepRP/f    %u", performanceMonitor.stats.selfDependencyBreaksPerFrame);
+	{
+		const auto& waits = performanceMonitor.stats.gpuWaitByReason;
+		ImGui::Text("GPU wait: frame %.0f%% query %.0f%%", waits[(size_t)LatteGPUWaitReason::PreviousFrame], waits[(size_t)LatteGPUWaitReason::OcclusionQuery]);
+		ImGui::Text("  readback %.0f%% full %.0f%%", waits[(size_t)LatteGPUWaitReason::TextureReadback], waits[(size_t)LatteGPUWaitReason::BufferFull]);
+		ImGui::Text("  present %.0f%% other %.0f%%", waits[(size_t)LatteGPUWaitReason::Present], waits[(size_t)LatteGPUWaitReason::Other]);
+	}
 	ImGui::Text("--- Cache debug info ---");
 
 	uint32 bufferCacheHeapSize = 0;

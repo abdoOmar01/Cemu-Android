@@ -87,6 +87,29 @@ private:
 	uint64 m_start{0};
 };
 
+// why the GPU thread waits for the host GPU, to find the cause of GPU stalls
+enum class LatteGPUWaitReason
+{
+	Other,
+	PreviousFrame, // frame pacing: previous frame must finish before the next one is presented
+	OcclusionQuery, // game waits for occlusion query results
+	TextureReadback, // texture data is read back to emulated memory
+	BufferFull, // ring buffers or command buffers are full
+	Present, // swapchain acquire and present
+	Count
+};
+
+inline thread_local LatteGPUWaitReason t_latteGPUWaitReason = LatteGPUWaitReason::Other;
+
+class LattePerfStatWaitReasonScope
+{
+public:
+	explicit LattePerfStatWaitReasonScope(LatteGPUWaitReason reason) : m_previous(t_latteGPUWaitReason) { t_latteGPUWaitReason = reason; }
+	~LattePerfStatWaitReasonScope() { t_latteGPUWaitReason = m_previous; }
+private:
+	LatteGPUWaitReason m_previous;
+};
+
 class LattePerfStatCounter
 {
 public:
@@ -182,6 +205,8 @@ typedef struct
 		LattePerfStatCounter numDrawBarriersPerFrame;
 		LattePerfStatCounter numBeginRenderpassPerFrame;
 		LattePerfStatCounter numDirectBufferUploads; // buffer cache uploads written directly into unified memory
+		LattePerfStatCounter numSubmitsPerFrame; // command buffer submissions
+		LattePerfStatCounter numSelfDependencyPassBreaksPerFrame; // render passes restarted because a draw samples its own render target (accurate barriers)
 	}vk;
 
 	// load breakdown, used to tell apart CPU and GPU bottlenecks
@@ -190,6 +215,8 @@ typedef struct
 		LattePerfStatAccumulator mainCoreIdle; // emulated main CPU core had no guest thread to run
 		LattePerfStatAccumulator gpuThreadIdle; // GPU thread waited for commands or data from the emulated CPU
 		LattePerfStatAccumulator gpuThreadWaitHostGPU; // GPU thread waited for the host GPU (fences, swapchain, present)
+		LattePerfStatAccumulator gpuWaitByReason[(size_t)LatteGPUWaitReason::Count];
+		uint64 lastGpuWaitByReason[(size_t)LatteGPUWaitReason::Count];
 		// last sample (updated by LattePerformanceMonitor_frameEnd)
 		uint64 lastSampleTick;
 		uint64 lastMainCoreIdle;
@@ -206,6 +233,12 @@ typedef struct
 		float mainCoreBusy;
 		float gpuThreadBusy;
 		float gpuThreadWaitHostGPU;
+		float gpuWaitByReason[(size_t)LatteGPUWaitReason::Count];
+		// counts of the last finished frame
+		uint32 renderPassesPerFrame;
+		uint32 submitsPerFrame;
+		uint32 selfDependencyBreaksPerFrame;
+		uint32 barriersPerFrame;
 	}stats;
 }performanceMonitor_t;
 

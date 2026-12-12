@@ -1,4 +1,5 @@
 #include "Cafe/HW/Latte/Renderer/Vulkan/VulkanRenderer.h"
+#include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
 
 class LatteQueryObjectVk : public LatteQueryObject
 {
@@ -188,6 +189,7 @@ void VulkanRenderer::occlusionQuery_destroy(LatteQueryObject* queryObj)
 
 void VulkanRenderer::occlusionQuery_flush()
 {
+	LattePerfStatWaitReasonScope waitReason(LatteGPUWaitReason::OcclusionQuery);
 	WaitCommandBufferFinished(m_occlusionQueries.m_lastCommandBuffer);
 }
 

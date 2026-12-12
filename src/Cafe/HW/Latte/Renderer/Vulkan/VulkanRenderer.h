@@ -714,6 +714,8 @@ private:
 	uint32 m_recordedDrawcalls{}; // number of drawcalls recorded into current command buffer
 	uint32 m_submitThreshold{}; // submit current buffer if recordedDrawcalls exceeds this number
 	bool m_submitOnIdle{}; // submit current buffer if Latte command processor goes into idle state (no more commands or waiting for externally signaled condition)
+	bool m_submitRequestedSoon{}; // RequestSubmitSoon() was called for the current command buffer
+	bool m_submitPendingAtRenderPassEnd{}; // tile based GPUs: submit (due to the draw count threshold) is postponed until the current render pass ends
 
 	// tracking for dynamic offsets
 	struct  

@@ -1,4 +1,5 @@
 #include "Cafe/HW/Latte/Renderer/Vulkan/VulkanRenderer.h"
+#include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
 #include "Cafe/HW/Latte/Renderer/Vulkan/VulkanTextureReadback.h"
 #include "Cafe/HW/Latte/Renderer/Vulkan/LatteTextureVk.h"
 
@@ -150,6 +151,7 @@ bool LatteTextureReadbackInfoVk::IsFinished()
 void LatteTextureReadbackInfoVk::ForceFinish()
 {
 	const auto renderer = VulkanRenderer::GetInstance();
+	LattePerfStatWaitReasonScope waitReason(LatteGPUWaitReason::TextureReadback);
 	renderer->WaitCommandBufferFinished(m_associatedCommandBufferId);
 }
 

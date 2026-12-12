@@ -212,6 +212,7 @@ void SwapchainInfoVk::WaitAvailableFence()
 		uint64 waitStart = LattePerfStatAccumulator::now();
 		vkWaitForFences(m_logicalDevice, 1, &m_awaitableFence, VK_TRUE, UINT64_MAX);
 		performanceMonitor.load.gpuThreadWaitHostGPU.addSince(waitStart);
+		performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(waitStart);
 	}
 	m_awaitableFence = VK_NULL_HANDLE;
 }
@@ -236,6 +237,7 @@ bool SwapchainInfoVk::AcquireImage()
 	uint64 acquireStart = LattePerfStatAccumulator::now();
 	VkResult result = vkAcquireNextImageKHR(m_logicalDevice, m_swapchain, 1'000'000'000, acquireSemaphore, m_imageAvailableFence, &swapchainImageIndex);
 	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(acquireStart);
+	performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(acquireStart);
 	if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
 		m_shouldRecreate = true;
 	if (result == VK_TIMEOUT)
