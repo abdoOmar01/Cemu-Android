@@ -579,6 +579,193 @@ void decodeBC5Block_SNORM(uint8* blockStorage, float* rgOutput) // todo - can me
 	}
 }
 
+// Fast BCn decoders used when the GPU has no native BCn support (e.g. Mali)
+// Only the 4-8 palette entries of a block are computed with the exact same float math as the decoders above
+// and then converted to 8 bit, every pixel is a plain palette lookup. Output is identical to the float decoders + (uint8)(v * 255)
+
+static inline uint32 BCPackRGBA8(float r, float g, float b, float a)
+{
+	float rs = r * 255;
+	float gs = g * 255;
+	float bs = b * 255;
+	float as = a * 255;
+	return (uint32)(uint8)rs | ((uint32)(uint8)gs << 8) | ((uint32)(uint8)bs << 16) | ((uint32)(uint8)as << 24);
+}
+
+// 4-color palette for BC2/BC3 color data, same math as decodeBC2Block_UNORM/decodeBC3Block_UNORM
+static inline void BCBuildColorPalette4(uint32 color0, uint32 color1, float r[4], float g[4], float b[4])
+{
+	uint8 r0 = (color0 >> 11) & 0x1F;
+	uint8 g0 = (color0 >> 5) & 0x3F;
+	uint8 b0 = (color0 >> 0) & 0x1F;
+	uint8 r1 = (color1 >> 11) & 0x1F;
+	uint8 g1 = (color1 >> 5) & 0x3F;
+	uint8 b1 = (color1 >> 0) & 0x1F;
+	r[0] = (float)r0 / 31.0f;
+	r[1] = (float)r1 / 31.0f;
+	r[2] = (r[0] * 2.0f + r[1]) / 3.0f;
+	r[3] = (r[0] + r[1] * 2.0f) / 3.0f;
+	g[0] = (float)g0 / 63.0f;
+	g[1] = (float)g1 / 63.0f;
+	g[2] = (g[0] * 2.0f + g[1]) / 3.0f;
+	g[3] = (g[0] + g[1] * 2.0f) / 3.0f;
+	b[0] = (float)b0 / 31.0f;
+	b[1] = (float)b1 / 31.0f;
+	b[2] = (b[0] * 2.0f + b[1]) / 3.0f;
+	b[3] = (b[0] + b[1] * 2.0f) / 3.0f;
+}
+
+// 8-entry palette for BC3 alpha / BC4 / BC5 (UNORM), converted to 8 bit. Same math as the float decoders
+static inline void BCBuildAlphaPalette8(uint8 v0, uint8 v1, uint8 palette[8])
+{
+	float a[8];
+	a[0] = (float)v0 / 255.0f;
+	a[1] = (float)v1 / 255.0f;
+	if (v0 > v1)
+	{
+		a[2] = (a[0] * 6.0f + a[1] * 1.0f) / 7.0f;
+		a[3] = (a[0] * 5.0f + a[1] * 2.0f) / 7.0f;
+		a[4] = (a[0] * 4.0f + a[1] * 3.0f) / 7.0f;
+		a[5] = (a[0] * 3.0f + a[1] * 4.0f) / 7.0f;
+		a[6] = (a[0] * 2.0f + a[1] * 5.0f) / 7.0f;
+		a[7] = (a[0] * 1.0f + a[1] * 6.0f) / 7.0f;
+	}
+	else
+	{
+		a[2] = (a[0] * 4.0f + a[1] * 1.0f) / 5.0f;
+		a[3] = (a[0] * 3.0f + a[1] * 2.0f) / 5.0f;
+		a[4] = (a[0] * 2.0f + a[1] * 3.0f) / 5.0f;
+		a[5] = (a[0] * 1.0f + a[1] * 4.0f) / 5.0f;
+		a[6] = 0.0f;
+		a[7] = 1.0f;
+	}
+	for (sint32 i = 0; i < 8; i++)
+	{
+		float s = a[i] * 255;
+		palette[i] = (uint8)s;
+	}
+}
+
+// 3 bit indices of a BC3 alpha / BC4 / BC5 channel block (6 bytes) for all 16 pixels
+static inline void BCDecodeIndices3(const uint8* bitIndices, uint8 indices[16])
+{
+	uint64 bits = (uint64)bitIndices[0] | ((uint64)bitIndices[1] << 8) | ((uint64)bitIndices[2] << 16) | ((uint64)bitIndices[3] << 24) | ((uint64)bitIndices[4] << 32) | ((uint64)bitIndices[5] << 40);
+	for (sint32 i = 0; i < 16; i++)
+		indices[i] = (bits >> (i * 3)) & 7;
+}
+
+void decodeBC1Block_RGBA8(const uint8* inputData, uint32* output4x4)
+{
+	uint16 c0 = *(const uint16*)(inputData + 0);
+	uint16 c1 = *(const uint16*)(inputData + 2);
+	float r[4], g[4], b[4], a[4];
+	b[0] = (float)((c0 >> 0) & 0x1F) / 31.0f;
+	b[1] = (float)((c1 >> 0) & 0x1F) / 31.0f;
+	g[0] = (float)((c0 >> 5) & 0x3F) / 63.0f;
+	g[1] = (float)((c1 >> 5) & 0x3F) / 63.0f;
+	r[0] = (float)((c0 >> 11) & 0x1F) / 31.0f;
+	r[1] = (float)((c1 >> 11) & 0x1F) / 31.0f;
+	a[0] = 1.0f;
+	a[1] = 1.0f;
+	a[2] = 1.0f;
+	if (c0 > c1)
+	{
+		r[2] = (r[0] * 2.0f + r[1]) / 3.0f;
+		r[3] = (r[0] * 1.0f + r[1] * 2.0f) / 3.0f;
+		g[2] = (g[0] * 2.0f + g[1]) / 3.0f;
+		g[3] = (g[0] * 1.0f + g[1] * 2.0f) / 3.0f;
+		b[2] = (b[0] * 2.0f + b[1]) / 3.0f;
+		b[3] = (b[0] * 1.0f + b[1] * 2.0f) / 3.0f;
+		a[3] = 1.0f;
+	}
+	else
+	{
+		r[2] = (r[0] + r[1]) / 2.0f;
+		r[3] = 0.0f;
+		g[2] = (g[0] + g[1]) / 2.0f;
+		g[3] = 0.0f;
+		b[2] = (b[0] + b[1]) / 2.0f;
+		b[3] = 0.0f;
+		a[3] = 0.0f;
+	}
+	uint32 palette[4];
+	for (sint32 i = 0; i < 4; i++)
+		palette[i] = BCPackRGBA8(r[i], g[i], b[i], a[i]);
+	uint32 indices = *(const uint32*)(inputData + 4);
+	for (sint32 i = 0; i < 16; i++)
+		output4x4[i] = palette[(indices >> (i * 2)) & 3];
+}
+
+void decodeBC2Block_RGBA8(const uint8* inputData, uint32* output4x4)
+{
+	float r[4], g[4], b[4];
+	BCBuildColorPalette4(*(const uint16*)(inputData + 8), *(const uint16*)(inputData + 10), r, g, b);
+	uint32 palette[4];
+	for (sint32 i = 0; i < 4; i++)
+		palette[i] = BCPackRGBA8(r[i], g[i], b[i], 0.0f);
+	// 4 bit alpha expanded to 8 bit, converted the same way as the float decoder does it
+	static const auto s_alphaTable = []()
+	{
+		std::array<uint8, 16> table{};
+		for (uint32 i = 0; i < 16; i++)
+		{
+			uint8 alphaCode = (uint8)(i | (i << 4));
+			float a = (float)alphaCode / 255.0f;
+			float s = a * 255;
+			table[i] = (uint8)s;
+		}
+		return table;
+	}();
+	uint32 colorIndices = *(const uint32*)(inputData + 12);
+	const uint8* alphaData = inputData;
+	for (sint32 i = 0; i < 16; i++)
+	{
+		uint8 alphaCode = (alphaData[i / 2] >> ((i & 1) * 4)) & 0xF;
+		output4x4[i] = palette[(colorIndices >> (2 * i)) & 3] | ((uint32)s_alphaTable[alphaCode] << 24);
+	}
+}
+
+void decodeBC3Block_RGBA8(const uint8* inputData, uint32* output4x4)
+{
+	float r[4], g[4], b[4];
+	BCBuildColorPalette4(*(const uint16*)(inputData + 8), *(const uint16*)(inputData + 10), r, g, b);
+	uint32 palette[4];
+	for (sint32 i = 0; i < 4; i++)
+		palette[i] = BCPackRGBA8(r[i], g[i], b[i], 0.0f);
+	uint8 alphaPalette[8];
+	BCBuildAlphaPalette8(inputData[0], inputData[1], alphaPalette);
+	uint8 alphaIndices[16];
+	BCDecodeIndices3(inputData + 2, alphaIndices);
+	uint32 colorIndices = *(const uint32*)(inputData + 12);
+	for (sint32 i = 0; i < 16; i++)
+		output4x4[i] = palette[(colorIndices >> (2 * i)) & 3] | ((uint32)alphaPalette[alphaIndices[i]] << 24);
+}
+
+void decodeBC4Block_R8(const uint8* inputData, uint8* output4x4)
+{
+	uint8 palette[8];
+	BCBuildAlphaPalette8(inputData[0], inputData[1], palette);
+	uint8 indices[16];
+	BCDecodeIndices3(inputData + 2, indices);
+	for (sint32 i = 0; i < 16; i++)
+		output4x4[i] = palette[indices[i]];
+}
+
+void decodeBC5Block_RG8(const uint8* inputData, uint8* output4x4RG)
+{
+	uint8 paletteR[8], paletteG[8];
+	BCBuildAlphaPalette8(inputData[0], inputData[1], paletteR);
+	BCBuildAlphaPalette8(inputData[8], inputData[9], paletteG);
+	uint8 indicesR[16], indicesG[16];
+	BCDecodeIndices3(inputData + 2, indicesR);
+	BCDecodeIndices3(inputData + 8 + 2, indicesG);
+	for (sint32 i = 0; i < 16; i++)
+	{
+		output4x4RG[i * 2 + 0] = paletteR[indicesR[i]];
+		output4x4RG[i * 2 + 1] = paletteG[indicesG[i]];
+	}
+}
+
 void LatteTextureLoader_loadTextureDataIntoSlice(LatteTexture* hostTexture, sint32 width, sint32 height, sint32 depth, sint32 mipLevels, void* pixelData, sint32 sliceIndex, sint32 mipIndex, uint32 compressedImageSize)
 {
 	if (mipIndex == 0)
