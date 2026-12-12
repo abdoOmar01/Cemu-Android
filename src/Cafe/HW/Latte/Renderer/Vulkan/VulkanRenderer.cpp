@@ -455,6 +455,11 @@ VulkanRenderer::VulkanRenderer()
 	m_useImageFormatLists = m_featureControl.deviceExtensions.image_format_list && m_vendor == GfxVendor::ARM;
 	if (m_useImageFormatLists)
 		cemuLog_log(LogType::Force, "Vulkan: Using image format lists for mutable images");
+	if (m_vendor == GfxVendor::ARM || m_vendor == GfxVendor::Qualcomm)
+	{
+		m_tileBasedGPUOptimizations = GetConfig().vk_tile_based_optimizations;
+		cemuLog_log(LogType::Force, "Vulkan: tile based GPU, optimizations {} (dynamic rendering: {})", m_tileBasedGPUOptimizations ? "enabled" : "disabled", m_featureControl.deviceExtensions.dynamic_rendering ? "yes" : "no");
+	}
 	// devices without geometry shaders (e.g. ARM Mali) can't use the GS based RECTS emulation
 	m_featureControl.mode.useRectEmulationInVS = !m_featureControl.deviceFeatures.geometry_shader && !m_featureControl.deviceExtensions.nv_fill_rectangle;
 	if (m_featureControl.mode.useRectEmulationInVS)
@@ -3583,18 +3588,28 @@ void VulkanRenderer::texture_clearSlice(LatteTexture* hostTexture, sint32 sliceI
 void VulkanRenderer::texture_clearColorSlice(LatteTexture* hostTexture, sint32 sliceIndex, sint32 mipIndex, float r, float g, float b, float a)
 {
 	auto vkTexture = (LatteTextureVk*)hostTexture;
+	performanceMonitor.vk.numClearsPerFrame.increment();
 	if(vkTexture->dim == Latte::E_DIM::DIM_3D)
 	{
 		cemu_assert_unimplemented();
+	}
+	if (!vkTexture->isDepth && !vkTexture->IsCompressedFormat())
+	{
+		VkClearValue clearValue{};
+		clearValue.color.float32[0] = r;
+		clearValue.color.float32[1] = g;
+		clearValue.color.float32[2] = b;
+		clearValue.color.float32[3] = a;
+		if (texture_deferClear(vkTexture, sliceIndex, mipIndex, VK_IMAGE_ASPECT_COLOR_BIT, clearValue))
+			return;
 	}
 	ClearColorImage(vkTexture, sliceIndex, mipIndex, {r, g, b, a}, VK_IMAGE_LAYOUT_GENERAL);
 }
 
 void VulkanRenderer::texture_clearDepthSlice(LatteTexture* hostTexture, uint32 sliceIndex, sint32 mipIndex, bool clearDepth, bool clearStencil, float depthValue, uint32 stencilValue)
 {
-	draw_endRenderPass(); // vkCmdClearDepthStencilImage must not be inside renderpass
-
 	auto vkTexture = (LatteTextureVk*)hostTexture;
+	performanceMonitor.vk.numClearsPerFrame.increment();
 
 	VkImageAspectFlags imageAspect = vkTexture->GetImageAspect();
 
@@ -3603,6 +3618,21 @@ void VulkanRenderer::texture_clearDepthSlice(LatteTexture* hostTexture, uint32 s
 		aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
 	if (clearStencil && (imageAspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0)
 		aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+
+	if (aspectMask != 0)
+	{
+		VkClearValue clearValue{};
+		clearValue.depthStencil.depth = depthValue;
+		clearValue.depthStencil.stencil = stencilValue;
+		if (texture_deferClear(vkTexture, sliceIndex, mipIndex, aspectMask, clearValue))
+			return;
+	}
+	texture_clearDepthSliceNow(vkTexture, sliceIndex, mipIndex, aspectMask, depthValue, stencilValue);
+}
+
+void VulkanRenderer::texture_clearDepthSliceNow(LatteTextureVk* vkTexture, uint32 sliceIndex, sint32 mipIndex, VkImageAspectFlags aspectMask, float depthValue, uint32 stencilValue)
+{
+	draw_endRenderPass(); // vkCmdClearDepthStencilImage must not be inside renderpass
 
 	auto imageObj = vkTexture->GetImageObj();
 	imageObj->flagForCurrentCommandBuffer();
@@ -3629,6 +3659,74 @@ void VulkanRenderer::texture_clearDepthSlice(LatteTexture* hostTexture, uint32 s
 	vkCmdClearDepthStencilImage(m_state.currentCommandBuffer, imageObj->m_image, VK_IMAGE_LAYOUT_GENERAL, &depthStencilValue, 1, &range);
 
 	barrier_image<ANY_TRANSFER, ANY_TRANSFER | IMAGE_READ | IMAGE_WRITE>(vkTexture, subresourceRange, VK_IMAGE_LAYOUT_GENERAL);
+}
+
+// on tile based GPUs a separate clear command writes the whole image to memory and the next render pass loads it again
+// instead, remember the clear and let the next render pass that renders to the texture clear it in tile memory (load op CLEAR)
+// only done for simple render targets (single mip, single slice, currently in GENERAL layout)
+bool VulkanRenderer::texture_deferClear(LatteTextureVk* texture, uint32 sliceIndex, sint32 mipIndex, VkImageAspectFlags aspects, const VkClearValue& value)
+{
+	if (!m_tileBasedGPUOptimizations)
+		return false;
+	if (sliceIndex != 0 || mipIndex != 0 || texture->mipLevels != 1 || texture->depth != 1)
+		return false;
+	if (texture->dim != Latte::E_DIM::DIM_2D && texture->dim != Latte::E_DIM::DIM_2D_MSAA)
+		return false;
+	VkImageSubresourceRange range{};
+	range.aspectMask = texture->GetImageAspect();
+	range.baseMipLevel = 0;
+	range.levelCount = 1;
+	range.baseArrayLayer = 0;
+	range.layerCount = 1;
+	if (texture->GetImageLayout(range) != VK_IMAGE_LAYOUT_GENERAL)
+		return false;
+	// a clear must not be moved past the end of a render pass which uses the texture, end it like the regular clear does
+	// pending clears never exist while a render pass is active, so there is nothing else to flush here
+	draw_endRenderPassNoFlush();
+	auto& pending = texture->m_pendingClear;
+	if (!pending.isPending)
+	{
+		pending.isPending = true;
+		pending.aspects = 0;
+		pending.value = {};
+		m_pendingClearTextures.emplace_back(texture);
+	}
+	if (aspects & VK_IMAGE_ASPECT_COLOR_BIT)
+		pending.value.color = value.color;
+	if (aspects & VK_IMAGE_ASPECT_DEPTH_BIT)
+		pending.value.depthStencil.depth = value.depthStencil.depth;
+	if (aspects & VK_IMAGE_ASPECT_STENCIL_BIT)
+		pending.value.depthStencil.stencil = value.depthStencil.stencil;
+	pending.aspects |= aspects;
+	return true;
+}
+
+void VulkanRenderer::texture_cancelPendingClear(LatteTextureVk* texture)
+{
+	if (!texture->m_pendingClear.isPending)
+		return;
+	texture->m_pendingClear.isPending = false;
+	vectorRemoveByValue(m_pendingClearTextures, texture);
+}
+
+// record all pending clears as regular clear commands
+void VulkanRenderer::texture_flushPendingClears()
+{
+	if (m_pendingClearTextures.empty())
+		return;
+	std::vector<LatteTextureVk*> pendingTextures;
+	std::swap(pendingTextures, m_pendingClearTextures);
+	for (LatteTextureVk* texture : pendingTextures)
+	{
+		auto& pending = texture->m_pendingClear;
+		if (!pending.isPending)
+			continue;
+		pending.isPending = false;
+		if (pending.aspects & VK_IMAGE_ASPECT_COLOR_BIT)
+			ClearColorImage(texture, 0, 0, pending.value.color, VK_IMAGE_LAYOUT_GENERAL);
+		else
+			texture_clearDepthSliceNow(texture, 0, 0, pending.aspects, pending.value.depthStencil.depth, pending.value.depthStencil.stencil);
+	}
 }
 
 void VulkanRenderer::texture_loadSlice(LatteTexture* hostTexture, sint32 width, sint32 height, sint32 depth, void* pixelData, sint32 sliceIndex, sint32 mipIndex, uint32 compressedImageSize)
@@ -4184,6 +4282,7 @@ void VulkanRenderer::AppendOverlayDebugInfo()
 	ImGui::Text("Barriers/f     %u", performanceMonitor.vk.numDrawBarriersPerFrame.get());
 	ImGui::Text("Submits/f      %u", performanceMonitor.stats.submitsPerFrame);
 	ImGui::Text("SelfDepRP/f    %u", performanceMonitor.stats.selfDependencyBreaksPerFrame);
+	ImGui::Text("Clears/f       %u (%u in RP)", performanceMonitor.stats.clearsPerFrame, performanceMonitor.stats.clearsInRenderPassPerFrame);
 	{
 		const auto& waits = performanceMonitor.stats.gpuWaitByReason;
 		ImGui::Text("GPU wait: frame %.0f%% query %.0f%%", waits[(size_t)LatteGPUWaitReason::PreviousFrame], waits[(size_t)LatteGPUWaitReason::OcclusionQuery]);
@@ -4373,7 +4472,7 @@ void VKRObjectSampler::DestroyCache()
 	s_samplerCache.clear();
 }
 
-VKRObjectRenderPass::VKRObjectRenderPass(AttachmentInfo_t& attachmentInfo, sint32 colorAttachmentCount)
+VKRObjectRenderPass::VKRObjectRenderPass(AttachmentInfo_t& attachmentInfo, sint32 colorAttachmentCount, uint32 clearMask)
 {
 	// generate helper hash for pipeline state
 	uint64 stateHash = 0;
@@ -4413,7 +4512,7 @@ VKRObjectRenderPass::VKRObjectRenderPass(AttachmentInfo_t& attachmentInfo, sint3
 		VkAttachmentDescription entry{};
 		entry.format = attachmentInfo.colorAttachment[i].format;
 		entry.samples = VK_SAMPLE_COUNT_1_BIT;
-		entry.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		entry.loadOp = (clearMask & (1u << i)) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 		entry.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		entry.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		entry.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -4441,11 +4540,11 @@ VKRObjectRenderPass::VKRObjectRenderPass(AttachmentInfo_t& attachmentInfo, sint3
 		VkAttachmentDescription entry{};
 		entry.format = attachmentInfo.depthAttachment.format;
 		entry.samples = VK_SAMPLE_COUNT_1_BIT;
-		entry.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		entry.loadOp = (clearMask & CLEAR_MASK_DEPTH) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 		entry.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		if (attachmentInfo.depthAttachment.hasStencil)
 		{
-			entry.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			entry.stencilLoadOp = (clearMask & CLEAR_MASK_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 			entry.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
 		}
 		else

@@ -36,7 +36,39 @@ void CachedFBOVk::CreateRenderPass()
 		attachmentInfo.depthAttachment.viewObj = nullptr;
 	}
 
+	m_attachmentInfo = attachmentInfo;
 	m_vkrObjRenderPass = new VKRObjectRenderPass(attachmentInfo);
+}
+
+VKRObjectRenderPass* CachedFBOVk::GetRenderPassObjWithClear(uint32 clearMask)
+{
+	if (clearMask == 0)
+		return m_vkrObjRenderPass;
+	for (auto& it : m_clearRenderPasses)
+	{
+		if (it.first == clearMask)
+			return it.second;
+	}
+	VKRObjectRenderPass* renderPass = new VKRObjectRenderPass(m_attachmentInfo, Latte::GPU_LIMITS::NUM_COLOR_ATTACHMENTS, clearMask);
+	m_clearRenderPasses.emplace_back(clearMask, renderPass);
+	return renderPass;
+}
+
+sint32 CachedFBOVk::GetAttachmentIndex(uint32 slot) const
+{
+	// same order as used by VKRObjectRenderPass and CreateFramebuffer(): used color slots first, then depth
+	sint32 index = 0;
+	for (uint32 i = 0; i < 8; i++)
+	{
+		if (m_attachmentInfo.colorAttachment[i].viewObj == nullptr)
+			continue;
+		if (i == slot)
+			return index;
+		index++;
+	}
+	if (slot == 8 && m_attachmentInfo.depthAttachment.viewObj)
+		return index;
+	return -1;
 }
 
 CachedFBOVk::~CachedFBOVk()
@@ -48,6 +80,9 @@ CachedFBOVk::~CachedFBOVk()
 	m_vkrObjFramebuffer = nullptr;
 	vkr->ReleaseDestructibleObject(m_vkrObjRenderPass);
 	m_vkrObjRenderPass = nullptr;
+	for (auto& it : m_clearRenderPasses)
+		vkr->ReleaseDestructibleObject(it.second);
+	m_clearRenderPasses.clear();
 }
 
 VKRObjectTextureView* CachedFBOVk::GetColorBufferImageView(uint32 index)

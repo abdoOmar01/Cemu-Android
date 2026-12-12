@@ -77,6 +77,8 @@
     <string name="triple_buffering">Triple buffering</string>
     <string name="vsync">VSync</string>
     <string name="accurate_barriers">Accurate barriers</string>
+    <string name="tile_based_optimizations">Tile-based GPU optimizations</string>
+    <string name="tile_based_optimizations_description">Mali and Adreno only: clear render targets inside render passes and let the GPU overlap work of consecutive render passes. Turn off if graphics look wrong. Applies on next game launch</string>
     <string name="accurate_barriers_description">Disabling the accurate barriers option will lead to flickering graphics but may improve performance. It is highly recommended to leave it turned on</string>
     <string name="direct_buffer_uploads">Direct buffer uploads</string>
     <string name="direct_buffer_uploads_description">On GPUs with unified memory (Mali, Adreno), write vertex and uniform data directly into GPU memory instead of copying it. Reduces render pass breaks. Turn off if you see graphical glitches. Takes effect on next game launch</string>

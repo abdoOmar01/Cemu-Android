@@ -39,11 +39,12 @@ static void LattePerformanceMonitor_sampleLoad(double fps)
 		{
 			load.lastLogTime = tickCount;
 			const auto& waits = performanceMonitor.stats.gpuWaitByReason;
-			cemuLog_log(LogType::Force, "Perf: {:.1f} FPS | emulated main CPU busy {:.0f}% | GPU thread busy {:.0f}%, waiting for host GPU {:.0f}% (previous frame {:.0f}%, queries {:.0f}%, readback {:.0f}%, buffers full {:.0f}%, acquire {:.0f}%, present {:.0f}%, other {:.0f}%) | per frame: {} render passes, {} submits, {} self-dependency breaks, {} barriers",
+			cemuLog_log(LogType::Force, "Perf: {:.1f} FPS | emulated main CPU busy {:.0f}% | GPU thread busy {:.0f}%, waiting for host GPU {:.0f}% (previous frame {:.0f}%, queries {:.0f}%, readback {:.0f}%, buffers full {:.0f}%, acquire {:.0f}%, present {:.0f}%, other {:.0f}%) | per frame: {} render passes, {} submits, {} self-dependency breaks, {} barriers, {} clears ({} done in render pass)",
 				fps, performanceMonitor.stats.mainCoreBusy, performanceMonitor.stats.gpuThreadBusy, performanceMonitor.stats.gpuThreadWaitHostGPU,
 				waits[(size_t)LatteGPUWaitReason::PreviousFrame], waits[(size_t)LatteGPUWaitReason::OcclusionQuery], waits[(size_t)LatteGPUWaitReason::TextureReadback],
 				waits[(size_t)LatteGPUWaitReason::BufferFull], waits[(size_t)LatteGPUWaitReason::Acquire], waits[(size_t)LatteGPUWaitReason::Present], waits[(size_t)LatteGPUWaitReason::Other],
-				performanceMonitor.stats.renderPassesPerFrame, performanceMonitor.stats.submitsPerFrame, performanceMonitor.stats.selfDependencyBreaksPerFrame, performanceMonitor.stats.barriersPerFrame);
+				performanceMonitor.stats.renderPassesPerFrame, performanceMonitor.stats.submitsPerFrame, performanceMonitor.stats.selfDependencyBreaksPerFrame, performanceMonitor.stats.barriersPerFrame,
+				performanceMonitor.stats.clearsPerFrame, performanceMonitor.stats.clearsInRenderPassPerFrame);
 		}
 	}
 	load.lastSampleTick = nowTick;
@@ -199,6 +200,10 @@ void LattePerformanceMonitor_frameBegin()
 	performanceMonitor.stats.submitsPerFrame = performanceMonitor.vk.numSubmitsPerFrame.get();
 	performanceMonitor.stats.selfDependencyBreaksPerFrame = performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.get();
 	performanceMonitor.stats.barriersPerFrame = performanceMonitor.vk.numDrawBarriersPerFrame.get();
+	performanceMonitor.stats.clearsPerFrame = performanceMonitor.vk.numClearsPerFrame.get();
+	performanceMonitor.stats.clearsInRenderPassPerFrame = performanceMonitor.vk.numClearsInRenderPassPerFrame.get();
+	performanceMonitor.vk.numClearsPerFrame.reset();
+	performanceMonitor.vk.numClearsInRenderPassPerFrame.reset();
 	performanceMonitor.vk.numSubmitsPerFrame.reset();
 	performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.reset();
 	performanceMonitor.vk.numDrawBarriersPerFrame.reset();

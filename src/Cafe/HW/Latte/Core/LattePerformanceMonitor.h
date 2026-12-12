@@ -208,6 +208,8 @@ typedef struct
 		LattePerfStatCounter numDirectBufferUploads; // buffer cache uploads written directly into unified memory
 		LattePerfStatCounter numSubmitsPerFrame; // command buffer submissions
 		LattePerfStatCounter numSelfDependencyPassBreaksPerFrame; // render passes restarted because a draw samples its own render target (accurate barriers)
+		LattePerfStatCounter numClearsPerFrame; // render target clears requested by the game
+		LattePerfStatCounter numClearsInRenderPassPerFrame; // clears that were done by the load operation of the following render pass (tile based GPUs)
 	}vk;
 
 	// load breakdown, used to tell apart CPU and GPU bottlenecks
@@ -240,6 +242,8 @@ typedef struct
 		uint32 submitsPerFrame;
 		uint32 selfDependencyBreaksPerFrame;
 		uint32 barriersPerFrame;
+		uint32 clearsPerFrame;
+		uint32 clearsInRenderPassPerFrame;
 	}stats;
 }performanceMonitor_t;
 

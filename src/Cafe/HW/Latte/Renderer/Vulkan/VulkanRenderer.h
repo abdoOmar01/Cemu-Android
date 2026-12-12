@@ -300,6 +300,17 @@ public:
 	void texture_clearColorSlice(LatteTexture* hostTexture, sint32 sliceIndex, sint32 mipIndex, float r, float g, float b, float a) override;
 	void texture_clearDepthSlice(LatteTexture* hostTexture, uint32 sliceIndex, sint32 mipIndex, bool clearDepth, bool clearStencil, float depthValue, uint32 stencilValue) override;
 
+	// deferred clears (tile based GPUs): a clear of a whole render target is remembered and done by the load operation of the next render pass
+	// that uses the texture as attachment. Anything else that records commands first records the pending clears as regular clears
+	void texture_cancelPendingClear(LatteTextureVk* texture);
+	void texture_flushPendingClears();
+private:
+	bool texture_deferClear(LatteTextureVk* texture, uint32 sliceIndex, sint32 mipIndex, VkImageAspectFlags aspects, const VkClearValue& value);
+	void texture_clearDepthSliceNow(LatteTextureVk* vkTexture, uint32 sliceIndex, sint32 mipIndex, VkImageAspectFlags aspectMask, float depthValue, uint32 stencilValue);
+	uint32 draw_takePendingClearsForRenderPass(CachedFBOVk* fboVk, VkClearValue* clearValuesBySlot);
+	std::vector<LatteTextureVk*> m_pendingClearTextures;
+public:
+
 	void texture_loadSlice(LatteTexture* hostTexture, sint32 width, sint32 height, sint32 depth, void* pixelData, sint32 sliceIndex, sint32 mipIndex, uint32 compressedImageSize) override;
 
 	LatteTexture* texture_createTextureEx(Latte::E_DIM dim, MPTR physAddress, MPTR physMipAddress, Latte::E_GX2SURFFMT format, uint32 width, uint32 height, uint32 depth, uint32 pitch, uint32 mipLevels, uint32 swizzle, Latte::E_HWTILEMODE tileMode, bool isDepth) override;
@@ -421,6 +432,9 @@ private:
 
 		// invalidation / flushing
 		uint64 currentFlushIndex{0};
+		// tile based GPUs: barriers for render-to-texture dependencies only wait in the fragment stages unless a vertex/geometry shader reads the texture
+		// texture writes with a flush index below this value are visible to vertex and geometry shaders
+		uint64 vertexStageFlushIndex{0};
 		bool requestFlush{ false }; // flush after every draw operation. The renderpass dependencies dont handle dependencies across multiple drawcalls inside a single renderpass
 
 		// draw sequence
@@ -556,6 +570,7 @@ private:
 
 	void draw_setRenderPass();
 	void draw_endRenderPass();
+	void draw_endRenderPassNoFlush(); // ends the active render pass but keeps pending clears
 
 	void draw_beginSequence() override;
 	void draw_execute(uint32 baseVertex, uint32 baseInstance, uint32 instanceCount, uint32 count, MPTR indexDataMPTR, Latte::LATTE_VGT_DMA_INDEX_TYPE::E_INDEX_TYPE indexType, bool isFirst) override;
@@ -660,6 +675,11 @@ private:
 	std::unordered_map<uint32, std::vector<VkFormat>> m_mutableImageViewFormatLists;
 	std::mutex m_mutableImageViewFormatListsMutex;
 	bool m_useImageFormatLists{ false };
+	// tile based GPU (Mali, Adreno) with the optimizations for them enabled (setting vkTileBasedOptimizations)
+	bool m_tileBasedGPUOptimizations{ false };
+public:
+	bool UseTileBasedGPUOptimizations() const { return m_tileBasedGPUOptimizations; }
+private:
 
 	// texture readback
 	VkBuffer m_textureReadbackBuffer = VK_NULL_HANDLE;

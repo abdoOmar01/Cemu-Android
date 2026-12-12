@@ -267,6 +267,18 @@ Java_info_cemu_cemu_nativeinterface_NativeSettings_setAccurateBarriers([[maybe_u
 }
 
 extern "C" [[maybe_unused]] JNIEXPORT jboolean JNICALL
+Java_info_cemu_cemu_nativeinterface_NativeSettings_getTileBasedOptimizations([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz)
+{
+	return g_config.data().vk_tile_based_optimizations;
+}
+
+extern "C" [[maybe_unused]] JNIEXPORT void JNICALL
+Java_info_cemu_cemu_nativeinterface_NativeSettings_setTileBasedOptimizations([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz, jboolean enabled)
+{
+	g_config.data().vk_tile_based_optimizations = enabled;
+}
+
+extern "C" [[maybe_unused]] JNIEXPORT jboolean JNICALL
 Java_info_cemu_cemu_nativeinterface_NativeSettings_getDirectBufferUploads([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz)
 {
 	return g_config.data().vk_direct_buffer_uploads;

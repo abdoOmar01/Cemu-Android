@@ -72,6 +72,12 @@ fun GraphicsSettingsScreen(navigateBack: () -> Unit, goToCustomDriversSettings: 
             onCheckedChanged = NativeSettings::setAccurateBarriers,
         )
         Toggle(
+            label = stringResource(R.string.tile_based_optimizations),
+            description = stringResource(R.string.tile_based_optimizations_description),
+            initialCheckedState = NativeSettings::getTileBasedOptimizations,
+            onCheckedChanged = NativeSettings::setTileBasedOptimizations,
+        )
+        Toggle(
             label = stringResource(R.string.direct_buffer_uploads),
             description = stringResource(R.string.direct_buffer_uploads_description),
             initialCheckedState = NativeSettings::getDirectBufferUploads,

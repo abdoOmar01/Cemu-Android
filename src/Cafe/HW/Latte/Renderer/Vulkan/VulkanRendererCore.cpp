@@ -1045,37 +1045,41 @@ VkDescriptorSetInfo* VulkanRenderer::draw_getOrCreateDescriptorSet(PipelineInfo*
 	return dsInfo;
 }
 
+// On tile based GPUs (Mali, Adreno) vertex/tiling work of the next render pass normally overlaps with the fragment work of the previous one
+// A barrier whose destination includes the vertex shader stage removes that overlap, so it is only used if a vertex or geometry shader actually
+// reads a texture which was rendered to. Other GPUs keep using the vertex shader stage in every render-to-texture barrier
+static bool _UseFragmentOnlyRenderBarriers(VulkanRenderer* renderer)
+{
+	return renderer->UseTileBasedGPUOptimizations();
+}
+
 void VulkanRenderer::sync_inputTexturesChanged()
 {
+	const bool fragmentOnlyBarriers = _UseFragmentOnlyRenderBarriers(this);
 	bool writeFlushRequired = false;
+	bool vertexStageFlushRequired = !fragmentOnlyBarriers;
 
-	if (m_state.activeVertexDS)
+	auto checkTextures = [&](VkDescriptorSetInfo* ds, bool isPreRasterizationStage)
 	{
-		for (auto& tex : m_state.activeVertexDS->list_fboCandidates)
+		if (!ds)
+			return;
+		for (auto& tex : ds->list_fboCandidates)
 		{
 			tex->m_vkFlushIndex_read = m_state.currentFlushIndex;
 			if (tex->m_vkFlushIndex_write == m_state.currentFlushIndex)
 				writeFlushRequired = true;
-		}
-	}
-	if (m_state.activeGeometryDS)
-	{
-		for (auto& tex : m_state.activeGeometryDS->list_fboCandidates)
-		{
-			tex->m_vkFlushIndex_read = m_state.currentFlushIndex;
-			if (tex->m_vkFlushIndex_write == m_state.currentFlushIndex)
+			// written after the last barrier that covered the vertex/geometry shader stage
+			if (isPreRasterizationStage && tex->m_vkFlushIndex_write >= m_state.vertexStageFlushIndex)
+			{
 				writeFlushRequired = true;
+				vertexStageFlushRequired = true;
+			}
 		}
-	}
-	if (m_state.activePixelDS)
-	{
-		for (auto& tex : m_state.activePixelDS->list_fboCandidates)
-		{
-			tex->m_vkFlushIndex_read = m_state.currentFlushIndex;
-			if (tex->m_vkFlushIndex_write == m_state.currentFlushIndex)
-				writeFlushRequired = true;
-		}
-	}
+	};
+	checkTextures(m_state.activeVertexDS, true);
+	checkTextures(m_state.activeGeometryDS, true);
+	checkTextures(m_state.activePixelDS, false);
+
 	// barrier here
 	if (writeFlushRequired)
 	{
@@ -1095,10 +1099,14 @@ void VulkanRenderer::sync_inputTexturesChanged()
 		memoryBarrier.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 		// dst
-		dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		if (vertexStageFlushRequired)
+			shaderStages |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | (SupportsGeometryShader() ? VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT : 0);
+
+		dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | shaderStages;
 		memoryBarrier.dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
 
-		dstStage |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		dstStage |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | shaderStages;
 		memoryBarrier.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
 
 		vkCmdPipelineBarrier(m_state.currentCommandBuffer, srcStage, dstStage, 0, 1, &memoryBarrier, 0, nullptr, 0, nullptr);
@@ -1106,11 +1114,14 @@ void VulkanRenderer::sync_inputTexturesChanged()
 		performanceMonitor.vk.numDrawBarriersPerFrame.increment();
 
 		m_state.currentFlushIndex++;
+		if (vertexStageFlushRequired)
+			m_state.vertexStageFlushIndex = m_state.currentFlushIndex;
 	}
 }
 
 void VulkanRenderer::sync_RenderPassLoadTextures(CachedFBOVk* fboVk)
 {
+	const bool fragmentOnlyBarriers = _UseFragmentOnlyRenderBarriers(this);
 	bool readFlushRequired = false;
 	// always called after draw_inputTexturesChanged()
 	for (auto& tex : fboVk->GetTextures())
@@ -1145,10 +1156,16 @@ void VulkanRenderer::sync_RenderPassLoadTextures(CachedFBOVk* fboVk)
 		memoryBarrier.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 		// dst
-		dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		// this barrier protects the attachments of the render pass that is about to begin (write-after-write and write-after-read)
+		// those are only accessed in the fragment stages. Textures sampled by shaders are handled in sync_inputTexturesChanged()
+		VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		if (!fragmentOnlyBarriers)
+			shaderStages |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | (SupportsGeometryShader() ? VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT : 0);
+
+		dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | shaderStages;
 		memoryBarrier.dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
 
-		dstStage |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		dstStage |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | shaderStages;
 		memoryBarrier.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
 
 		vkCmdPipelineBarrier(m_state.currentCommandBuffer, srcStage, dstStage, 0, 1, &memoryBarrier, 0, nullptr, 0, nullptr);
@@ -1156,6 +1173,8 @@ void VulkanRenderer::sync_RenderPassLoadTextures(CachedFBOVk* fboVk)
 		performanceMonitor.vk.numDrawBarriersPerFrame.increment();
 
 		m_state.currentFlushIndex++;
+		if (!fragmentOnlyBarriers)
+			m_state.vertexStageFlushIndex = m_state.currentFlushIndex;
 	}
 }
 
@@ -1244,7 +1263,12 @@ void VulkanRenderer::draw_setRenderPass()
 	}
 	if (overridePassReuse && m_state.activeRenderpassFBO == fboVk)
 		performanceMonitor.vk.numSelfDependencyPassBreaksPerFrame.increment();
-	draw_endRenderPass();
+	draw_endRenderPassNoFlush();
+	// pending clears of attachments are done by this render pass, all others are recorded now (they may be sampled by the draw)
+	VkClearValue clearValuesBySlot[9];
+	uint32 clearMask = 0;
+	if (!m_pendingClearTextures.empty())
+		clearMask = draw_takePendingClearsForRenderPass(fboVk, clearValuesBySlot);
 	if (m_state.descriptorSetsChanged)
 		sync_inputTexturesChanged();
 	
@@ -1255,10 +1279,71 @@ void VulkanRenderer::draw_setRenderPass()
 
 	if (m_featureControl.deviceExtensions.dynamic_rendering)
 	{
-		vkCmdBeginRenderingKHR(m_state.currentCommandBuffer, fboVk->GetRenderingInfo());
+		if (clearMask == 0)
+		{
+			vkCmdBeginRenderingKHR(m_state.currentCommandBuffer, fboVk->GetRenderingInfo());
+		}
+		else
+		{
+			// copy of the rendering info with the load op of the cleared attachments changed
+			VkRenderingInfoKHR renderingInfo = *fboVk->GetRenderingInfo();
+			VkRenderingAttachmentInfoKHR colorAttachments[8];
+			VkRenderingAttachmentInfoKHR depthAttachment, stencilAttachment;
+			cemu_assert_debug(renderingInfo.colorAttachmentCount <= 8);
+			for (uint32 i = 0; i < renderingInfo.colorAttachmentCount; i++)
+			{
+				colorAttachments[i] = renderingInfo.pColorAttachments[i];
+				if (clearMask & (1u << i))
+				{
+					colorAttachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+					colorAttachments[i].clearValue = clearValuesBySlot[i];
+				}
+			}
+			renderingInfo.pColorAttachments = colorAttachments;
+			if (renderingInfo.pDepthAttachment)
+			{
+				depthAttachment = *renderingInfo.pDepthAttachment;
+				if (clearMask & VKRObjectRenderPass::CLEAR_MASK_DEPTH)
+				{
+					depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+					depthAttachment.clearValue = clearValuesBySlot[8];
+				}
+				renderingInfo.pDepthAttachment = &depthAttachment;
+			}
+			if (renderingInfo.pStencilAttachment)
+			{
+				stencilAttachment = *renderingInfo.pStencilAttachment;
+				if (clearMask & VKRObjectRenderPass::CLEAR_MASK_STENCIL)
+				{
+					stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+					stencilAttachment.clearValue = clearValuesBySlot[8];
+				}
+				renderingInfo.pStencilAttachment = &stencilAttachment;
+			}
+			vkCmdBeginRenderingKHR(m_state.currentCommandBuffer, &renderingInfo);
+		}
 	}
 	else
 	{
+		VkClearValue clearValues[9]{};
+		uint32 clearValueCount = 0;
+		if (clearMask != 0)
+		{
+			// use the render pass variant which clears the attachments, clear values are indexed by attachment
+			vkObjRenderPass = fboVk->GetRenderPassObjWithClear(clearMask);
+			for (uint32 slot = 0; slot < 9; slot++)
+			{
+				bool isCleared = slot < 8 ? (clearMask & (1u << slot)) != 0 : (clearMask & (VKRObjectRenderPass::CLEAR_MASK_DEPTH | VKRObjectRenderPass::CLEAR_MASK_STENCIL)) != 0;
+				if (!isCleared)
+					continue;
+				sint32 attachmentIndex = fboVk->GetAttachmentIndex(slot);
+				cemu_assert_debug(attachmentIndex >= 0);
+				if (attachmentIndex < 0)
+					continue;
+				clearValues[attachmentIndex] = clearValuesBySlot[slot];
+				clearValueCount = std::max<uint32>(clearValueCount, (uint32)attachmentIndex + 1);
+			}
+		}
 		VkRenderPass renderPass = vkObjRenderPass->m_renderPass;
 		VkFramebuffer framebuffer = vkObjFramebuffer->m_frameBuffer;
 		VkExtent2D extend = fboVk->GetExtend();
@@ -1269,7 +1354,8 @@ void VulkanRenderer::draw_setRenderPass()
 		renderPassInfo.framebuffer = framebuffer;
 		renderPassInfo.renderArea.offset = { 0, 0 };
 		renderPassInfo.renderArea.extent = extend;
-		renderPassInfo.clearValueCount = 0;
+		renderPassInfo.clearValueCount = clearValueCount;
+		renderPassInfo.pClearValues = clearValueCount ? clearValues : nullptr;
 		vkCmdBeginRenderPass(m_state.currentCommandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 	}
 
@@ -1281,7 +1367,74 @@ void VulkanRenderer::draw_setRenderPass()
 	performanceMonitor.vk.numBeginRenderpassPerFrame.increment();
 }
 
+// takes the pending clears of the attachments of fboVk which this render pass can do with its load operation, records all other pending clears
+// returns the clear mask for the render pass (see VKRObjectRenderPass) and fills clearValuesBySlot (color slots 0-7, depth/stencil 8)
+uint32 VulkanRenderer::draw_takePendingClearsForRenderPass(CachedFBOVk* fboVk, VkClearValue* clearValuesBySlot)
+{
+	uint32 clearMask = 0;
+	const VkExtent2D renderArea = fboVk->GetExtend();
+	auto isFullyCovered = [&](LatteTextureViewVk* view) -> bool
+	{
+		LatteTextureVk* texture = (LatteTextureVk*)view->baseTexture;
+		if (view->firstMip != 0 || view->firstSlice != 0)
+			return false;
+		sint32 effectiveWidth, effectiveHeight;
+		texture->GetEffectiveSize(effectiveWidth, effectiveHeight, 0);
+		if ((uint32)effectiveWidth != renderArea.width || (uint32)effectiveHeight != renderArea.height)
+			return false;
+		VkImageSubresourceRange range{};
+		range.aspectMask = texture->GetImageAspect();
+		range.levelCount = 1;
+		range.layerCount = 1;
+		return texture->GetImageLayout(range) == VK_IMAGE_LAYOUT_GENERAL;
+	};
+	for (uint32 i = 0; i < 8; i++)
+	{
+		LatteTextureViewVk* view = (LatteTextureViewVk*)fboVk->colorBuffer[i].texture;
+		if (!view)
+			continue;
+		LatteTextureVk* texture = (LatteTextureVk*)view->baseTexture;
+		auto& pending = texture->m_pendingClear;
+		if (!pending.isPending || (pending.aspects & VK_IMAGE_ASPECT_COLOR_BIT) == 0)
+			continue;
+		// the clear color of a render pass is interpreted in the format of the view, only use it if that is the format of the image
+		if (view->GetFormat() != texture->GetFormat() || !isFullyCovered(view) || fboVk->GetAttachmentIndex(i) < 0)
+			continue;
+		clearMask |= (1u << i);
+		clearValuesBySlot[i] = pending.value;
+		texture_cancelPendingClear(texture);
+		performanceMonitor.vk.numClearsInRenderPassPerFrame.increment();
+	}
+	if (LatteTextureViewVk* view = (LatteTextureViewVk*)fboVk->depthBuffer.texture)
+	{
+		LatteTextureVk* texture = (LatteTextureVk*)view->baseTexture;
+		auto& pending = texture->m_pendingClear;
+		const VkImageAspectFlags attachmentAspects = VK_IMAGE_ASPECT_DEPTH_BIT | (texture->hasStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+		// all pending aspects must be covered by the attachment
+		if (pending.isPending && (pending.aspects & ~attachmentAspects) == 0 && fboVk->GetAttachmentIndex(8) >= 0 && isFullyCovered(view))
+		{
+			if (pending.aspects & VK_IMAGE_ASPECT_DEPTH_BIT)
+				clearMask |= VKRObjectRenderPass::CLEAR_MASK_DEPTH;
+			if (pending.aspects & VK_IMAGE_ASPECT_STENCIL_BIT)
+				clearMask |= VKRObjectRenderPass::CLEAR_MASK_STENCIL;
+			clearValuesBySlot[8] = pending.value;
+			texture_cancelPendingClear(texture);
+			performanceMonitor.vk.numClearsInRenderPassPerFrame.increment();
+		}
+	}
+	// textures which are not attachments of this render pass (or can't be cleared by it) are cleared now
+	texture_flushPendingClears();
+	return clearMask;
+}
+
 void VulkanRenderer::draw_endRenderPass()
+{
+	draw_endRenderPassNoFlush();
+	// any command recorded after this point may access textures with pending clears
+	texture_flushPendingClears();
+}
+
+void VulkanRenderer::draw_endRenderPassNoFlush()
 {
 	if (!m_state.activeRenderpassFBO)
 		return;
@@ -1752,7 +1905,7 @@ void VulkanRenderer::draw_endSequence()
 	{
 		// on tile based GPUs (Mali, Adreno) ending a render pass in the middle means storing all tiles to memory and loading them again
 		// if the submit is only caused by the number of draws, postpone it until the render pass ends anyway (up to a limit)
-		bool isTileBasedGPU = GetVendor() == GfxVendor::ARM || GetVendor() == GfxVendor::Qualcomm;
+		bool isTileBasedGPU = UseTileBasedGPUOptimizations();
 		if (isTileBasedGPU && !hasReadback && !m_submitRequestedSoon && m_state.activeRenderpassFBO != nullptr && m_recordedDrawcalls < m_submitThreshold * 4)
 			m_submitPendingAtRenderPassEnd = true;
 		else

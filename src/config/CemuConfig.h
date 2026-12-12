@@ -451,6 +451,7 @@ struct CemuConfig
 	ConfigValue<bool> async_compile{ true };
 
 	ConfigValue<bool> vk_accurate_barriers{ true };
+	ConfigValue<bool> vk_tile_based_optimizations{ true }; // tile based GPUs (Mali, Adreno): deferred submits, fragment stage barriers, clears in render passes
 	ConfigValue<bool> vk_direct_buffer_uploads{ true }; // write buffer cache uploads directly into memory on unified memory GPUs
 	// render scale in percent applied to screen sized render targets (100 = native). Ignored when a graphic pack changes the resolution
 	ConfigValueBounds<sint32> render_scale_percent{ 25, 100, 100 };

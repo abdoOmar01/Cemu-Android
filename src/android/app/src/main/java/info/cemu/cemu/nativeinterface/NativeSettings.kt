@@ -62,6 +62,12 @@ object NativeSettings {
     external fun setAccurateBarriers(value: Boolean)
 
     @JvmStatic
+    external fun getTileBasedOptimizations(): Boolean
+
+    @JvmStatic
+    external fun setTileBasedOptimizations(value: Boolean)
+
+    @JvmStatic
     external fun getDirectBufferUploads(): Boolean
 
     @JvmStatic

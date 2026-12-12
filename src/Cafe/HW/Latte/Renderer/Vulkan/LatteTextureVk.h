@@ -85,6 +85,15 @@ public:
 
 	uint32 m_collisionCheckIndex{}; // used to track if texture is being both sampled and output to during drawcall
 
+	// clear of the whole texture which was requested but not recorded yet (tile based GPUs)
+	// it is either done by the load operation of the next render pass that uses the texture as attachment or recorded as a regular clear before anything else accesses the texture
+	struct
+	{
+		bool isPending{false};
+		VkImageAspectFlags aspects{0};
+		VkClearValue value{};
+	}m_pendingClear;
+
 private:
 	class VulkanRenderer* m_vkr;
 

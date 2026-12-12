@@ -28,6 +28,13 @@ public:
 		return m_vkrObjRenderPass;
 	}
 
+	// variant of the render pass which clears the attachments in clearMask (see VKRObjectRenderPass) instead of loading them
+	// it is compatible with the regular render pass, so the same framebuffer and pipelines can be used
+	VKRObjectRenderPass* GetRenderPassObjWithClear(uint32 clearMask);
+
+	// index of the attachment in the framebuffer/render pass for a color slot (0-7) or for the depth/stencil buffer (slot 8), -1 if unused
+	sint32 GetAttachmentIndex(uint32 slot) const;
+
 	// for KHR_dynamic_rendering
 	VkRenderingInfoKHR* GetRenderingInfo()
 	{
@@ -66,6 +73,8 @@ private:
 
 	VkDevice m_device;
 	VKRObjectRenderPass* m_vkrObjRenderPass{};
+	VKRObjectRenderPass::AttachmentInfo_t m_attachmentInfo{};
+	std::vector<std::pair<uint32, VKRObjectRenderPass*>> m_clearRenderPasses; // render pass variants by clear mask
 	VKRObjectFramebuffer* m_vkrObjFramebuffer{};
 
 	VkExtent2D m_extend;
