@@ -809,6 +809,8 @@ void VulkanRenderer::surfaceCopy_copySurfaceWithFormatConversion(LatteTexture* s
 	if (!LatteTexture_doesEffectiveRescaleRatioMatch(srcTextureVk, texSrcMip, dstTextureVk, texDstMip))
 	{
 		cemuLog_logDebug(LogType::Force, "surfaceCopy_copySurfaceViaDrawcall(): Mismatching dimensions");
+		if (LatteTexture_ShouldLogRenderScaleIssue())
+			cemuLog_log(LogType::Force, "Render scale: format converting copy skipped, different scale: {} -> {}", LatteTexture_DescribeForRenderScaleLog(sourceTexture), LatteTexture_DescribeForRenderScaleLog(destinationTexture));
 		return;
 	}
 

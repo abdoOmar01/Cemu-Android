@@ -505,6 +505,8 @@ bool LatteMRT::UpdateCurrentFBO()
 		else if (rtEffectiveSize->width != effectiveWidth && rtEffectiveSize->height != effectiveHeight)
 		{
 			cemuLog_logDebug(LogType::Force, "Color buffer size mismatch ({}x{}). Effective size: {}x{} Real size: {}x{} Mismatching texture: {:08x} {}x{} fmt {:04x}", rtEffectiveSize->width, rtEffectiveSize->height, effectiveWidth, effectiveHeight, colorAttachmentView->baseTexture->width, colorAttachmentView->baseTexture->height, colorAttachmentView->baseTexture->physAddress, colorAttachmentView->baseTexture->width, colorAttachmentView->baseTexture->height, (uint32)colorAttachmentView->baseTexture->format);
+			if (LatteTexture_ShouldLogRenderScaleIssue())
+				cemuLog_log(LogType::Force, "Render scale: color buffers with different effective size {}x{} and {}", rtEffectiveSize->width, rtEffectiveSize->height, LatteTexture_DescribeForRenderScaleLog(colorAttachmentView->baseTexture));
 		}
 		// currently the first color attachment defines the size of the current render target
 		if (rtRealSize->width == 0 && rtRealSize->height == 0)
@@ -604,6 +606,8 @@ bool LatteMRT::UpdateCurrentFBO()
 					if (_depthBufferSizeWarningCount < 100)
 					{
 						cemuLog_logDebug(LogType::Force, "Depth buffer size too small. Effective size: {}x{} Real size: {}x{} Mismatching texture: {:08x} {}x{} fmt {:04x}", effectiveWidth, effectiveHeight, depthBufferView->baseTexture->width, depthBufferView->baseTexture->height, depthBufferView->baseTexture->physAddress, depthBufferView->baseTexture->width, depthBufferView->baseTexture->height, (uint32)depthBufferView->baseTexture->format);
+						if (LatteTexture_ShouldLogRenderScaleIssue())
+							cemuLog_log(LogType::Force, "Render scale: depth buffer smaller than color buffer {}x{}: {}", rtEffectiveSize->width, rtEffectiveSize->height, LatteTexture_DescribeForRenderScaleLog(depthBufferView->baseTexture));
 						_depthBufferSizeWarningCount++;
 					}
 				}

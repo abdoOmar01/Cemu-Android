@@ -330,7 +330,9 @@ std::vector<LatteTextureInformation> LatteTexture_QueryCacheInfo();
 
 float* LatteTexture_getEffectiveTextureScale(LatteConst::ShaderType shaderType, sint32 texUnit);
 
-void LatteTexture_InitGlobalRenderScale(); // call after graphic packs are activated, before the game creates textures
+void LatteTexture_InitGlobalRenderScale();
+bool LatteTexture_ShouldLogRenderScaleIssue();
+std::string LatteTexture_DescribeForRenderScaleLog(LatteTexture* texture); // call after graphic packs are activated, before the game creates textures
 LatteTextureView* LatteTexture_CreateTexture(Latte::E_DIM dim, MPTR physAddress, MPTR physMipAddress, Latte::E_GX2SURFFMT format, uint32 width, uint32 height, uint32 depth, uint32 pitch, uint32 mipLevels, uint32 swizzle, Latte::E_HWTILEMODE tileMode, bool isDepth);
 void LatteTexture_Delete(LatteTexture* texture);
 

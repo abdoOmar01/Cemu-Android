@@ -69,6 +69,8 @@ void LatteSurfaceCopy_copySurfaceNew(MPTR srcPhysAddr, MPTR srcMipAddr, uint32 s
 		else
 		{
 			debug_printf("gx2CP_itHLECopySurface(): Copy texture with non-matching effective size\n");
+			if (LatteTexture_ShouldLogRenderScaleIssue())
+				cemuLog_log(LogType::Force, "Render scale: surface copy skipped, different scale: {} -> {}", LatteTexture_DescribeForRenderScaleLog(sourceTexture), LatteTexture_DescribeForRenderScaleLog(destinationTexture));
 		}
 		LatteTC_ResetTextureChangeTracker(destinationTexture);
 		// flag texture as updated

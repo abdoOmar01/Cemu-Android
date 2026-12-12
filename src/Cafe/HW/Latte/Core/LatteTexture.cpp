@@ -301,6 +301,8 @@ void LatteTexture_copyData(LatteTexture* srcTexture, LatteTexture* dstTexture, s
 	}
 	else
 	{
+		if (LatteTexture_ShouldLogRenderScaleIssue())
+			cemuLog_log(LogType::Force, "Render scale: texture data copy with different scale: {} -> {}", LatteTexture_DescribeForRenderScaleLog(srcTexture), LatteTexture_DescribeForRenderScaleLog(dstTexture));
 		sint32 effectiveWidth_dst, effectiveHeight_dst;
 		srcTexture->GetEffectiveSize(effectiveWidth_dst, effectiveHeight_dst, 0);
 		sint32 effectiveWidth_src, effectiveHeight_src;
@@ -371,6 +373,8 @@ void LatteTexture_CopySlice(LatteTexture* srcTexture, sint32 srcSlice, sint32 sr
 	// check if rescale is compatible
 	if (LatteTexture_doesEffectiveRescaleRatioMatch(dstTexture, 0, srcTexture, 0) == false)
 	{
+		if (LatteTexture_ShouldLogRenderScaleIssue())
+			cemuLog_log(LogType::Force, "Render scale: texture slice sync with different scale: {} -> {}", LatteTexture_DescribeForRenderScaleLog(srcTexture), LatteTexture_DescribeForRenderScaleLog(dstTexture));
 		sint32 effectiveWidth_src = srcTexture->overwriteInfo.hasResolutionOverwrite ? srcTexture->overwriteInfo.width : srcTexture->width;
 		sint32 effectiveHeight_src = srcTexture->overwriteInfo.hasResolutionOverwrite ? srcTexture->overwriteInfo.height : srcTexture->height;
 		sint32 effectiveWidth_dst = dstTexture->overwriteInfo.hasResolutionOverwrite ? dstTexture->overwriteInfo.width : dstTexture->width;
@@ -1254,19 +1258,40 @@ static bool LatteTexture_IsScreenSizedRenderTarget(Latte::E_DIM dim, Latte::E_GX
 	if (Latte::IsCompressedFormat(format))
 		return false;
 	static constexpr std::pair<uint32, uint32> kScreenSizes[] = { {1280, 720}, {1920, 1080}, {854, 480} };
+	// a size matches if it is between the exact fraction (rounded down) and the fraction padded to a multiple of 16
+	// games often allocate the smaller buffers of post processing chains with padded sizes (e.g. 640x368 or 320x192 for 720p)
+	auto matchesFraction = [](uint32 size, uint32 screenSize, uint32 shift) -> bool
+	{
+		uint32 minSize = screenSize >> shift;
+		uint32 maxSize = (((screenSize + (1u << shift) - 1) >> shift) + 15) & ~15u;
+		return size >= minSize && size <= std::max(minSize, maxSize);
+	};
 	for (const auto& [screenWidth, screenHeight] : kScreenSizes)
 	{
-		// full, half, quarter and eighth resolution (rounded down or up)
-		for (uint32 shift = 0; shift <= 3; shift++)
+		// full resolution down to 1/16
+		for (uint32 shift = 0; shift <= 4; shift++)
 		{
-			uint32 roundUp = (1u << shift) - 1;
-			bool widthMatches = width == (screenWidth >> shift) || width == ((screenWidth + roundUp) >> shift);
-			bool heightMatches = height == (screenHeight >> shift) || height == ((screenHeight + roundUp) >> shift);
-			if (widthMatches && heightMatches)
+			if (matchesFraction(width, screenWidth, shift) && matchesFraction(height, screenHeight, shift))
 				return true;
 		}
 	}
 	return false;
+}
+
+// log (a limited number of) places where textures with different scale factors meet and the operation is skipped
+bool LatteTexture_ShouldLogRenderScaleIssue()
+{
+	static std::atomic_uint32_t s_logCount{0};
+	if (s_globalRenderScale >= 1.0f)
+		return false;
+	return s_logCount.fetch_add(1) < 40;
+}
+
+std::string LatteTexture_DescribeForRenderScaleLog(LatteTexture* texture)
+{
+	sint32 effectiveWidth, effectiveHeight;
+	texture->GetEffectiveSize(effectiveWidth, effectiveHeight, 0);
+	return fmt::format("{:08x} {}x{} (scaled {}x{}) fmt {:04x} tm {} dim {}", texture->physAddress, texture->width, texture->height, effectiveWidth, effectiveHeight, (uint32)texture->format, (uint32)texture->tileMode, (uint32)texture->dim);
 }
 
 LatteTexture::LatteTexture(Latte::E_DIM dim, MPTR physAddress, MPTR physMipAddress, Latte::E_GX2SURFFMT format, uint32 width, uint32 height, uint32 depth, uint32 pitch, uint32 mipLevels, uint32 swizzle,
