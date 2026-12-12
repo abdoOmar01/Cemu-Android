@@ -471,6 +471,7 @@ private:
 			bool dynamic_rendering = false; // VK_KHR_dynamic_rendering
 			bool shader_float_controls = false; // VK_KHR_shader_float_controls
 			bool present_wait = false; // VK_KHR_present_wait
+			bool image_format_list = false; // VK_KHR_image_format_list
 		}deviceExtensions;
 
 		struct
@@ -656,6 +657,9 @@ private:
 	}
 	bool bufferCache_isRangeInUseByGPU(uint32 offset, uint32 size) const;
 	bool IsUnifiedMemoryArchitecture() const;
+	std::unordered_map<uint32, std::vector<VkFormat>> m_mutableImageViewFormatLists;
+	std::mutex m_mutableImageViewFormatListsMutex;
+	bool m_useImageFormatLists{ false };
 
 	// texture readback
 	VkBuffer m_textureReadbackBuffer = VK_NULL_HANDLE;
@@ -983,6 +987,9 @@ public:
 	bool GetDisableMultithreadedCompilation() const { return m_featureControl.disableMultithreadedCompilation; }
 	bool UseTFViaSSBO() const { return m_featureControl.mode.useTFEmulationViaSSBO; }
 	bool HasSPRIVRoundingModeRTE32() const { return m_featureControl.shaderFloatControls.shaderRoundingModeRTEFloat32; }
+	// list of view formats for mutable color images (VkImageFormatListCreateInfo). Lets drivers keep framebuffer compression (e.g. AFBC on Mali) enabled
+	// returns nullptr if no list should be used
+	const std::vector<VkFormat>* GetMutableImageViewFormatList(Latte::E_GX2SURFFMT format);
 	bool UseRectEmulationInVertexShader() const { return m_featureControl.mode.useRectEmulationInVS; }
 	uint32 GetMaxVertexInputAttributes() const { return m_featureControl.limits.maxVertexInputAttributes; }
 	uint32 GetMaxVertexInputBindings() const { return m_featureControl.limits.maxVertexInputBindings; }

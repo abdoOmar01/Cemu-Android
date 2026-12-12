@@ -54,8 +54,22 @@ LatteTextureVk::LatteTextureVk(class VulkanRenderer* vkRenderer, Latte::E_DIM di
 	{
 		imageInfo.flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT;
 	}
+	VkImageFormatListCreateInfoKHR formatListInfo{};
 	if (isDepth == false)
+	{
 		imageInfo.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+		// restrict view formats to those actually reachable via GX2 aliasing. Without a list Mali drivers disable AFBC for mutable images
+		const std::vector<VkFormat>* viewFormats = overwriteInfo.hasFormatOverwrite ? nullptr : vkRenderer->GetMutableImageViewFormatList(format);
+		if (viewFormats)
+		{
+			formatListInfo.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR;
+			formatListInfo.viewFormatCount = (uint32)viewFormats->size();
+			formatListInfo.pViewFormats = viewFormats->data();
+			imageInfo.pNext = &formatListInfo;
+			if (viewFormats->size() == 1)
+				imageInfo.flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+		}
+	}
 
 	if (isDepth)
 	{

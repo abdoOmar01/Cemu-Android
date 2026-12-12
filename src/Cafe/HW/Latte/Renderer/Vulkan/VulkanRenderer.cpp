@@ -46,7 +46,8 @@ const  std::vector<const char*> kOptionalDeviceExtensions =
 	VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
 	VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
 	VK_KHR_PRESENT_WAIT_EXTENSION_NAME,
-	VK_KHR_PRESENT_ID_EXTENSION_NAME
+	VK_KHR_PRESENT_ID_EXTENSION_NAME,
+	VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME
 };
 
 const std::vector<const char*> kRequiredDeviceExtensions =
@@ -450,6 +451,10 @@ VulkanRenderer::VulkanRenderer()
 	DetermineVendor();
 	GetDeviceFeatures();
 
+	// image format lists only matter for drivers which disable framebuffer compression for mutable images (Mali AFBC)
+	m_useImageFormatLists = m_featureControl.deviceExtensions.image_format_list && m_vendor == GfxVendor::ARM;
+	if (m_useImageFormatLists)
+		cemuLog_log(LogType::Force, "Vulkan: Using image format lists for mutable images");
 	// devices without geometry shaders (e.g. ARM Mali) can't use the GS based RECTS emulation
 	m_featureControl.mode.useRectEmulationInVS = !m_featureControl.deviceFeatures.geometry_shader && !m_featureControl.deviceExtensions.nv_fill_rectangle;
 	if (m_featureControl.mode.useRectEmulationInVS)
@@ -1212,6 +1217,8 @@ VkDeviceCreateInfo VulkanRenderer::CreateDeviceCreateInfo(const std::vector<VkDe
 		used_extensions.emplace_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
 	if (m_featureControl.deviceExtensions.present_wait)
 		used_extensions.emplace_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+	if (m_featureControl.deviceExtensions.image_format_list)
+		used_extensions.emplace_back(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
 	if (m_featureControl.deviceExtensions.transform_feedback)
 		used_extensions.emplace_back(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
 	if (m_featureControl.deviceExtensions.depth_clip_enable)
@@ -1315,6 +1322,7 @@ bool VulkanRenderer::CheckDeviceExtensionSupport(const VkPhysicalDevice device, 
 	info.deviceExtensions.dynamic_rendering = false; // isExtensionAvailable(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
 	// dynamic rendering doesn't provide any benefits for us right now. Driver implementations are very unoptimized as of Feb 2022
 	info.deviceExtensions.present_wait = isExtensionAvailable(VK_KHR_PRESENT_WAIT_EXTENSION_NAME) && isExtensionAvailable(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+	info.deviceExtensions.image_format_list = isExtensionAvailable(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
 
 	// check for framedebuggers
 	info.debugMarkersSupported = false;
@@ -2354,6 +2362,81 @@ void VulkanRenderer::swapchain_createDescriptorSetLayout()
 
 	if (vkCreateDescriptorSetLayout(m_logicalDevice, &layoutInfo, nullptr, &m_swapchainDescriptorSetLayout) != VK_SUCCESS)
 		UnrecoverableError("failed to create descriptor set layout for swapchain");
+}
+
+// texel size in bytes for the uncompressed color formats used by GetTextureFormatInfoVK. Returns 0 for unknown formats
+static uint32 VulkanFormatTexelSize(VkFormat fmt)
+{
+	switch (fmt)
+	{
+	case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_SNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT:
+	case VK_FORMAT_R4G4_UNORM_PACK8:
+		return 1;
+	case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_SNORM: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT:
+	case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_SNORM: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_SFLOAT:
+	case VK_FORMAT_R5G6B5_UNORM_PACK16: case VK_FORMAT_A1R5G5B5_UNORM_PACK16: case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
+		return 2;
+	case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT:
+	case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_SNORM: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_SFLOAT:
+	case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT:
+	case VK_FORMAT_B10G11R11_UFLOAT_PACK32: case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+		return 4;
+	case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SNORM: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R16G16B16A16_SFLOAT:
+	case VK_FORMAT_R32G32_SFLOAT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32_SINT:
+		return 8;
+	case VK_FORMAT_R32G32B32A32_SFLOAT: case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT:
+		return 16;
+	default:
+		return 0;
+	}
+}
+
+const std::vector<VkFormat>* VulkanRenderer::GetMutableImageViewFormatList(Latte::E_GX2SURFFMT format)
+{
+	if (!m_useImageFormatLists)
+		return nullptr;
+	std::unique_lock _l(m_mutableImageViewFormatListsMutex);
+	auto it = m_mutableImageViewFormatLists.find((uint32)format);
+	if (it != m_mutableImageViewFormatLists.end())
+		return it->second.empty() ? nullptr : &it->second;
+	std::vector<VkFormat>& formatList = m_mutableImageViewFormatLists[(uint32)format];
+
+	FormatInfoVK imageFormatInfo;
+	GetTextureFormatInfoVK(format, false, Latte::E_DIM::DIM_2D, 0, 0, &imageFormatInfo);
+	const uint32 imageTexelSize = VulkanFormatTexelSize(imageFormatInfo.vkImageFormat);
+	if (imageFormatInfo.isCompressed || imageTexelSize == 0)
+		return nullptr; // no list, allow any compatible format
+	formatList.emplace_back(imageFormatInfo.vkImageFormat);
+	// views can be created with any GX2 format that has the same number of bits (see LatteTexture IsFormatViewCompatible)
+	// add the host formats of all of them. Formats with a different host texel size can't be used for views of this image anyway
+	static const Latte::E_GX2SURFFMT s_colorFormats[] =
+	{
+		Latte::E_GX2SURFFMT::R32_G32_B32_A32_FLOAT, Latte::E_GX2SURFFMT::R32_G32_B32_A32_UINT,
+		Latte::E_GX2SURFFMT::R16_G16_B16_A16_FLOAT, Latte::E_GX2SURFFMT::R16_G16_B16_A16_UINT, Latte::E_GX2SURFFMT::R16_G16_B16_A16_UNORM, Latte::E_GX2SURFFMT::R16_G16_B16_A16_SNORM,
+		Latte::E_GX2SURFFMT::R8_G8_B8_A8_UNORM, Latte::E_GX2SURFFMT::R8_G8_B8_A8_SNORM, Latte::E_GX2SURFFMT::R8_G8_B8_A8_SRGB, Latte::E_GX2SURFFMT::R8_G8_B8_A8_UINT, Latte::E_GX2SURFFMT::R8_G8_B8_A8_SINT,
+		Latte::E_GX2SURFFMT::R32_G32_FLOAT, Latte::E_GX2SURFFMT::R32_G32_UINT, Latte::E_GX2SURFFMT::R16_G16_UNORM, Latte::E_GX2SURFFMT::R16_G16_FLOAT,
+		Latte::E_GX2SURFFMT::R8_G8_UNORM, Latte::E_GX2SURFFMT::R8_G8_SNORM, Latte::E_GX2SURFFMT::R4_G4_UNORM,
+		Latte::E_GX2SURFFMT::R32_FLOAT, Latte::E_GX2SURFFMT::R32_UINT, Latte::E_GX2SURFFMT::R16_FLOAT, Latte::E_GX2SURFFMT::R16_UNORM, Latte::E_GX2SURFFMT::R16_SNORM, Latte::E_GX2SURFFMT::R16_UINT,
+		Latte::E_GX2SURFFMT::R8_UNORM, Latte::E_GX2SURFFMT::R8_SNORM, Latte::E_GX2SURFFMT::R8_UINT,
+		Latte::E_GX2SURFFMT::R5_G6_B5_UNORM, Latte::E_GX2SURFFMT::R5_G5_B5_A1_UNORM, Latte::E_GX2SURFFMT::A1_B5_G5_R5_UNORM, Latte::E_GX2SURFFMT::R11_G11_B10_FLOAT, Latte::E_GX2SURFFMT::R4_G4_B4_A4_UNORM,
+		Latte::E_GX2SURFFMT::R10_G10_B10_A2_UNORM, Latte::E_GX2SURFFMT::R10_G10_B10_A2_SNORM, Latte::E_GX2SURFFMT::R10_G10_B10_A2_SRGB,
+		Latte::E_GX2SURFFMT::BC1_UNORM, Latte::E_GX2SURFFMT::BC1_SRGB, Latte::E_GX2SURFFMT::BC2_UNORM, Latte::E_GX2SURFFMT::BC2_SRGB, Latte::E_GX2SURFFMT::BC3_UNORM, Latte::E_GX2SURFFMT::BC3_SRGB,
+		Latte::E_GX2SURFFMT::BC4_UNORM, Latte::E_GX2SURFFMT::BC4_SNORM, Latte::E_GX2SURFFMT::BC5_UNORM, Latte::E_GX2SURFFMT::BC5_SNORM,
+		Latte::E_GX2SURFFMT::R24_X8_UNORM, Latte::E_GX2SURFFMT::X24_G8_UINT, Latte::E_GX2SURFFMT::R32_X8_FLOAT,
+	};
+	const uint32 formatBits = Latte::GetFormatBits(format);
+	for (auto candidate : s_colorFormats)
+	{
+		if (Latte::GetFormatBits(candidate) != formatBits)
+			continue;
+		FormatInfoVK candidateInfo;
+		GetTextureFormatInfoVK(candidate, false, Latte::E_DIM::DIM_2D, 0, 0, &candidateInfo);
+		if (candidateInfo.isCompressed || VulkanFormatTexelSize(candidateInfo.vkImageFormat) != imageTexelSize)
+			continue;
+		if (std::find(formatList.begin(), formatList.end(), candidateInfo.vkImageFormat) == formatList.end())
+			formatList.emplace_back(candidateInfo.vkImageFormat);
+	}
+	return &formatList;
 }
 
 void VulkanRenderer::GetTextureFormatInfoVK(Latte::E_GX2SURFFMT format, bool isDepth, Latte::E_DIM dim, sint32 width, sint32 height, FormatInfoVK* formatInfoOut)

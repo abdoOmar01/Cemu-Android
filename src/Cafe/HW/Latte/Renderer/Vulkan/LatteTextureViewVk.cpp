@@ -67,6 +67,20 @@ LatteTextureViewVk::LatteTextureViewVk(VkDevice device, LatteTextureVk* texture,
 		VulkanRenderer::FormatInfoVK texFormatInfo;
 		VulkanRenderer::GetInstance()->GetTextureFormatInfoVK(format, texture->isDepth, dim, 0, 0, &texFormatInfo);
 		m_format = texFormatInfo.vkImageFormat;
+		if (!texture->isDepth && m_format != texture->GetFormat())
+		{
+			// view formats of color images must be part of the image's format list
+			const std::vector<VkFormat>* viewFormats = VulkanRenderer::GetInstance()->GetMutableImageViewFormatList(texture->format);
+			if (viewFormats && std::find(viewFormats->begin(), viewFormats->end(), m_format) == viewFormats->end())
+			{
+				static bool s_loggedOnce = false;
+				if (!s_loggedOnce)
+				{
+					cemuLog_log(LogType::Force, "Vulkan: Texture view format {} is not in the image format list (texture format {:04x}, view format {:04x})", (uint32)m_format, (uint32)texture->format, (uint32)format);
+					s_loggedOnce = true;
+				}
+			}
+		}
 	}
 	else
 		m_format = texture->GetFormat();
