@@ -158,6 +158,7 @@ uint32 LatteCP_readU32Deprc()
 	uint32 v;
 	uint8* gxRingBufferWritePtr;
 	sint32 readDistance;
+	LattePerfStatScopedWait idleWait(performanceMonitor.load.gpuThreadIdle);
 	// no display list active
 	while (true)
 	{
@@ -167,6 +168,7 @@ uint32 LatteCP_readU32Deprc()
 			break;
 
 		g_renderer->NotifyLatteCommandProcessorIdle(); // let the renderer know in case it wants to flush any commands
+		idleWait.begin();
 		performanceMonitor.gpuTime_idleTime.beginMeasuring();
 		// no command data available, spin in a busy loop for a bit then check again
 		for (sint32 busy = 0; busy < 80; busy++)
@@ -203,6 +205,7 @@ void LatteCP_waitForNWords(uint32 numWords)
 	sint32 readDistance;
 	bool isFlushed = false;
 	sint32 waitDistance = numWords * sizeof(uint32be);
+	LattePerfStatScopedWait idleWait(performanceMonitor.load.gpuThreadIdle);
 	// no display list active
 	while (true)
 	{
@@ -213,6 +216,7 @@ void LatteCP_waitForNWords(uint32 numWords)
 		if (readDistance >= waitDistance)
 			break;
 		g_renderer->NotifyLatteCommandProcessorIdle(); // let the renderer know in case it wants to flush any commands
+		idleWait.begin();
 		performanceMonitor.gpuTime_idleTime.beginMeasuring();
 		// no command data available, spin in a busy loop for a while then check again
 		for (sint32 busy = 0; busy < 80; busy++)
@@ -481,6 +485,7 @@ LatteCMDPtr LatteCP_itWaitRegMem(LatteCMDPtr cmd, uint32 nWords)
 	{
 		// wait for memory address
 		performanceMonitor.gpuTime_fenceTime.beginMeasuring();
+		uint64 fenceWaitStart = LattePerfStatAccumulator::now();
 		while (true)
 		{
 			uint32 fenceMemValue = _swapEndianU32(*fencePtr);
@@ -537,6 +542,7 @@ LatteCMDPtr LatteCP_itWaitRegMem(LatteCMDPtr cmd, uint32 nWords)
 			LatteAsyncCommands_checkAndExecute();
 		}
 		performanceMonitor.gpuTime_fenceTime.endMeasuring();
+		performanceMonitor.load.gpuThreadIdle.addSince(fenceWaitStart);
 	}
 	else
 	{
@@ -964,6 +970,8 @@ LatteCMDPtr LatteCP_itHLEWaitForFlip(LatteCMDPtr cmd, uint32 nWords)
 	MPTR reserved1 = LatteReadCMD(); // reserved
 	// wait for flip
 	uint32 currentFlipCount = LatteGPUState.flipCounter;
+	LattePerfStatScopedWait idleWait(performanceMonitor.load.gpuThreadIdle);
+	idleWait.begin();
 	while (true)
 	{
 		_mm_pause();

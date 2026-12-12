@@ -7,6 +7,7 @@ import info.cemu.cemu.R
 import info.cemu.cemu.guicore.components.Button
 import info.cemu.cemu.guicore.components.ScreenContent
 import info.cemu.cemu.guicore.components.SingleSelection
+import info.cemu.cemu.guicore.components.Toggle
 import info.cemu.cemu.guicore.nativeenummapper.consoleLanguageToStringId
 import info.cemu.cemu.nativeinterface.NativeSettings
 
@@ -40,6 +41,18 @@ fun GeneralSettingsScreen(navigateBack: () -> Unit, goToGamePathsSettings: () ->
                 NativeSettings.CONSOLE_LANGUAGE_RUSSIAN,
                 NativeSettings.CONSOLE_LANGUAGE_TAIWANESE,
             ),
+        )
+        Toggle(
+            label = stringResource(R.string.fast_core_affinity),
+            description = stringResource(R.string.fast_core_affinity_description),
+            initialCheckedState = NativeSettings::getFastCoreAffinity,
+            onCheckedChanged = NativeSettings::setFastCoreAffinity,
+        )
+        Toggle(
+            label = stringResource(R.string.performance_hint),
+            description = stringResource(R.string.performance_hint_description),
+            initialCheckedState = NativeSettings::getPerformanceHint,
+            onCheckedChanged = NativeSettings::setPerformanceHint,
         )
     }
 }

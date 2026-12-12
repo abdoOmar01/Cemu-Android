@@ -68,6 +68,18 @@ object NativeSettings {
     external fun setDirectBufferUploads(value: Boolean)
 
     @JvmStatic
+    external fun getFastCoreAffinity(): Boolean
+
+    @JvmStatic
+    external fun setFastCoreAffinity(value: Boolean)
+
+    @JvmStatic
+    external fun getPerformanceHint(): Boolean
+
+    @JvmStatic
+    external fun setPerformanceHint(value: Boolean)
+
+    @JvmStatic
     external fun getAudioDeviceEnabled(tv: Boolean): Boolean
 
     @JvmStatic

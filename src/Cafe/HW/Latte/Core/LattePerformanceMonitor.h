@@ -37,6 +37,56 @@ private:
 	uint64 timerStart{};
 };
 
+// accumulates host time across frames and threads. Sampled about once per second to calculate load percentages
+class LattePerfStatAccumulator
+{
+public:
+	static uint64 now()
+	{
+		return PPCTimer_getRawTsc();
+	}
+
+	void add(uint64 ticks)
+	{
+		m_total.fetch_add(ticks, std::memory_order_relaxed);
+	}
+
+	void addSince(uint64 startTick)
+	{
+		add(now() - startTick);
+	}
+
+	uint64 get() const
+	{
+		return m_total.load(std::memory_order_relaxed);
+	}
+
+private:
+	std::atomic_uint64_t m_total{};
+};
+
+// measures the time from the first call to begin() until the end of the scope (nothing if begin() was never called)
+class LattePerfStatScopedWait
+{
+public:
+	explicit LattePerfStatScopedWait(LattePerfStatAccumulator& accumulator) : m_accumulator(accumulator) {}
+	~LattePerfStatScopedWait()
+	{
+		if (m_start != 0)
+			m_accumulator.addSince(m_start);
+	}
+
+	void begin()
+	{
+		if (m_start == 0)
+			m_start = LattePerfStatAccumulator::now();
+	}
+
+private:
+	LattePerfStatAccumulator& m_accumulator;
+	uint64 m_start{0};
+};
+
 class LattePerfStatCounter
 {
 public:
@@ -134,10 +184,28 @@ typedef struct
 		LattePerfStatCounter numDirectBufferUploads; // buffer cache uploads written directly into unified memory
 	}vk;
 
+	// load breakdown, used to tell apart CPU and GPU bottlenecks
+	struct
+	{
+		LattePerfStatAccumulator mainCoreIdle; // emulated main CPU core had no guest thread to run
+		LattePerfStatAccumulator gpuThreadIdle; // GPU thread waited for commands or data from the emulated CPU
+		LattePerfStatAccumulator gpuThreadWaitHostGPU; // GPU thread waited for the host GPU (fences, swapchain, present)
+		// last sample (updated by LattePerformanceMonitor_frameEnd)
+		uint64 lastSampleTick;
+		uint64 lastMainCoreIdle;
+		uint64 lastGpuThreadIdle;
+		uint64 lastGpuThreadWaitHostGPU;
+		uint32 lastLogTime;
+	}load;
+
 	// calculated stats (per frame)
 	struct
 	{
 		uint32 indexDataUploadPerFrame;
+		// load in percent over the last sample period
+		float mainCoreBusy;
+		float gpuThreadBusy;
+		float gpuThreadWaitHostGPU;
 	}stats;
 }performanceMonitor_t;
 

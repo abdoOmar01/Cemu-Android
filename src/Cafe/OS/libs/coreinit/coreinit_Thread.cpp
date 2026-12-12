@@ -8,6 +8,9 @@
 #include "Cafe/HW/Espresso/Debugger/GDBStub.h"
 #include "Cafe/HW/Espresso/Interpreter/PPCInterpreterInternal.h"
 #include "Cafe/HW/Espresso/Recompiler/PPCRecompiler.h"
+#include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
+#include "util/helpers/HostThreadPerformance.h"
+#include "config/CemuConfig.h"
 
 #include "util/helpers/Semaphore.h"
 #include "util/helpers/ConcurrentQueue.h"
@@ -1219,6 +1222,8 @@ namespace coreinit
 		bool isMainCore = g_isMulticoreMode == false || t_assignedCoreIndex == 1;
 		sint32 coreIndex = t_assignedCoreIndex;
 		__OSUnlockScheduler();
+		// time spent in this loop is idle time of the main core (used for the CPU/GPU load breakdown)
+		uint64 idleStart = isMainCore ? LattePerfStatAccumulator::now() : 0;
 		while (true)
 		{
 			if (!g_coreRunQueueThreadCount[coreIndex].isZero()) // avoid hammering the lock on the main core if there is no runable thread
@@ -1228,12 +1233,20 @@ namespace coreinit
 				if (nextThread)
 				{
 					cemu_assert_debug(nextThread->state == OSThread_t::THREAD_STATE::STATE_RUNNING);
+					if (isMainCore)
+						performanceMonitor.load.mainCoreIdle.addSince(idleStart);
 					__OSSwitchToThreadFiber(nextThread, coreIndex);
+					if (isMainCore)
+						idleStart = LattePerfStatAccumulator::now();
 				}
 				__OSUnlockScheduler();
 			}
 			if (isMainCore)
 			{
+				// account idle time continuously so that a long idle phase shows up in the stats
+				uint64 currentTick = LattePerfStatAccumulator::now();
+				performanceMonitor.load.mainCoreIdle.add(currentTick - idleStart);
+				idleStart = currentTick;
 				__OSCheckSystemEvents();
 				if(g_isMulticoreMode == false)
 					coreIndex = (coreIndex + 1) % 3;
@@ -1374,6 +1387,10 @@ namespace coreinit
 			g_schedulerThreadIds.emplace_back(tid);
 		}
 #endif
+
+		// the host thread of the emulated main core (core 1, or the only thread in single-core mode) is the most performance critical one
+		if (g_isMulticoreMode == false || t_assignedCoreIndex == 1)
+			HostThreadPerformance::SetupCurrentThread(HostThreadRole::EmulatedMainCore, GetConfig().cpu_fast_core_affinity, GetConfig().cpu_performance_hint);
 
 		t_schedulerFiber = Fiber::PrepareCurrentThread();
 

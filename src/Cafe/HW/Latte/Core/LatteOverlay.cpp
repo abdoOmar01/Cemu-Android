@@ -91,7 +91,13 @@ void LatteOverlay_renderOverlay(ImVec2& position, ImVec2& pivot, sint32 directio
 				ImGui::Text("Draws/f: %d (fast: %d)", g_state.draw_calls_per_frame, g_state.fast_draw_calls_per_frame);
 
 			if (config.overlay.cpu_usage)
+			{
 				ImGui::Text("CPU: %.2lf%%", g_state.cpu_usage);
+				// load breakdown: a busy emulated main CPU means CPU bound, a GPU thread mostly waiting for the host GPU means GPU bound
+				ImGui::Text("Main CPU busy: %.0f%%", performanceMonitor.stats.mainCoreBusy);
+				ImGui::Text("GPU thread busy: %.0f%%", performanceMonitor.stats.gpuThreadBusy);
+				ImGui::Text("Waiting on GPU: %.0f%%", performanceMonitor.stats.gpuThreadWaitHostGPU);
+			}
 
 			if (config.overlay.cpu_per_core_usage)
 			{

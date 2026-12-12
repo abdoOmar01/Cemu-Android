@@ -80,6 +80,10 @@
     <string name="accurate_barriers_description">Disabling the accurate barriers option will lead to flickering graphics but may improve performance. It is highly recommended to leave it turned on</string>
     <string name="direct_buffer_uploads">Direct buffer uploads</string>
     <string name="direct_buffer_uploads_description">On GPUs with unified memory (Mali, Adreno), write vertex and uniform data directly into GPU memory instead of copying it. Reduces render pass breaks. Turn off if you see graphical glitches. Takes effect on next game launch</string>
+    <string name="fast_core_affinity">Use fast CPU cores</string>
+    <string name="fast_core_affinity_description">On CPUs with fast and slow cores, keep the emulated main CPU core and the GPU thread on the fastest cores. Takes effect on next game launch</string>
+    <string name="performance_hint">Performance hint</string>
+    <string name="performance_hint_description">Tell Android how busy the emulator is so that it raises the CPU clocks when needed (Android 13 and newer). Takes effect on next game launch</string>
     <string name="tv_audio">TV</string>
     <string name="tv_audio_description">Enable audio output for the Wii U TV</string>
     <string name="gamepad_audio">Gamepad</string>

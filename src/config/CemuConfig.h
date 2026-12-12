@@ -360,6 +360,10 @@ struct CemuConfig
 	ConfigValue<bool> advanced_ppc_logging{ false };
 
 	ConfigValue<bool> permanent_storage{ true };
+	// on CPUs with cores of different speed (big.LITTLE), keep the emulated main CPU core and the GPU thread on the fastest cores
+	ConfigValue<bool> cpu_fast_core_affinity{ true };
+	// ask the OS for higher CPU clocks when frames take longer than the frame time target (Android performance hint API)
+	ConfigValue<bool> cpu_performance_hint{ true };
 	
 	ConfigValue<sint32> language{ 0 };
 	ConfigValue<bool> use_discord_presence{ true };

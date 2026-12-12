@@ -1,11 +1,72 @@
 #include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
 #include "Cafe/HW/Latte/Core/LatteOverlay.h"
 #include "Cafe/CafeSystem.h"
+#include "util/helpers/HostThreadPerformance.h"
 
 performanceMonitor_t performanceMonitor{};
 
+static float LattePerformanceMonitor_ratioToPercent(uint64 part, uint64 total)
+{
+	if (total == 0)
+		return 0.0f;
+	return std::clamp((float)((double)part * 100.0 / (double)total), 0.0f, 100.0f);
+}
+
+static void LattePerformanceMonitor_sampleLoad(double fps)
+{
+	auto& load = performanceMonitor.load;
+	uint64 nowTick = LattePerfStatAccumulator::now();
+	uint64 mainCoreIdle = load.mainCoreIdle.get();
+	uint64 gpuThreadIdle = load.gpuThreadIdle.get();
+	uint64 gpuThreadWait = load.gpuThreadWaitHostGPU.get();
+	if (load.lastSampleTick != 0)
+	{
+		uint64 elapsed = nowTick - load.lastSampleTick;
+		performanceMonitor.stats.mainCoreBusy = 100.0f - LattePerformanceMonitor_ratioToPercent(mainCoreIdle - load.lastMainCoreIdle, elapsed);
+		float gpuIdle = LattePerformanceMonitor_ratioToPercent(gpuThreadIdle - load.lastGpuThreadIdle, elapsed);
+		float gpuWait = LattePerformanceMonitor_ratioToPercent(gpuThreadWait - load.lastGpuThreadWaitHostGPU, elapsed);
+		performanceMonitor.stats.gpuThreadWaitHostGPU = gpuWait;
+		performanceMonitor.stats.gpuThreadBusy = std::max(0.0f, 100.0f - gpuIdle - gpuWait);
+		// write the breakdown to the log every 15 seconds so that bottlenecks can be diagnosed from a log file
+		uint32 tickCount = GetTickCount();
+		if (fps > 0.0 && (tickCount - load.lastLogTime) >= 15000)
+		{
+			load.lastLogTime = tickCount;
+			cemuLog_log(LogType::Force, "Perf: {:.1f} FPS | emulated main CPU busy {:.0f}% | GPU thread busy {:.0f}%, waiting for host GPU {:.0f}%",
+				fps, performanceMonitor.stats.mainCoreBusy, performanceMonitor.stats.gpuThreadBusy, performanceMonitor.stats.gpuThreadWaitHostGPU);
+		}
+	}
+	load.lastSampleTick = nowTick;
+	load.lastMainCoreIdle = mainCoreIdle;
+	load.lastGpuThreadIdle = gpuThreadIdle;
+	load.lastGpuThreadWaitHostGPU = gpuThreadWait;
+}
+
+// report the load of the busiest critical thread (emulated main CPU core or GPU thread) for this frame to the OS performance hint
+static void LattePerformanceMonitor_reportFrameLoad()
+{
+	static uint64 s_lastTick = 0;
+	static uint64 s_lastMainCoreIdle = 0;
+	static uint64 s_lastGpuThreadNotBusy = 0;
+	auto& load = performanceMonitor.load;
+	uint64 nowTick = LattePerfStatAccumulator::now();
+	uint64 mainCoreIdle = load.mainCoreIdle.get();
+	uint64 gpuThreadNotBusy = load.gpuThreadIdle.get() + load.gpuThreadWaitHostGPU.get();
+	if (s_lastTick != 0 && nowTick > s_lastTick)
+	{
+		double elapsed = (double)(nowTick - s_lastTick);
+		double mainCoreBusy = 1.0 - (double)(mainCoreIdle - s_lastMainCoreIdle) / elapsed;
+		double gpuThreadBusy = 1.0 - (double)(gpuThreadNotBusy - s_lastGpuThreadNotBusy) / elapsed;
+		HostThreadPerformance::ReportLoad((float)std::max(mainCoreBusy, gpuThreadBusy));
+	}
+	s_lastTick = nowTick;
+	s_lastMainCoreIdle = mainCoreIdle;
+	s_lastGpuThreadNotBusy = gpuThreadNotBusy;
+}
+
 void LattePerformanceMonitor_frameEnd()
 {
+	LattePerformanceMonitor_reportFrameLoad();
 	// per-frame stats
 	performanceMonitor.gpuTime_shaderCreate.frameFinished();
 	performanceMonitor.gpuTime_frameTime.frameFinished();
@@ -102,6 +163,8 @@ void LattePerformanceMonitor_frameEnd()
 
 		// next update in 1 second
 		performanceMonitor.cycle[performanceMonitor.cycleIndex].lastUpdate = GetTickCount();
+
+		LattePerformanceMonitor_sampleLoad(isFirstUpdate ? 0.0 : fps);
 
 		auto cafeSystemCallbacks = CafeSystem::getCafeSystemCallbacks();
 		if (isFirstUpdate)

@@ -1,5 +1,7 @@
 #include "Cafe/HW/Latte/ISA/RegDefines.h"
 #include "Cafe/OS/libs/gx2/GX2.h" // todo - remove dependency
+#include "util/helpers/HostThreadPerformance.h"
+#include "config/CemuConfig.h"
 #include "Cafe/HW/Latte/Core/Latte.h"
 #include "Cafe/HW/Latte/Core/LatteDraw.h"
 #include "Cafe/HW/Latte/Core/LatteShader.h"
@@ -114,6 +116,7 @@ void LatteThread_HandleOSScreen()
 int Latte_ThreadEntry()
 {
 	SetThreadName("LatteThread");
+	HostThreadPerformance::SetupCurrentThread(HostThreadRole::GPU, GetConfig().cpu_fast_core_affinity, GetConfig().cpu_performance_hint);
 	sint32 w,h;
 	GuiSystem::getWindowPhysSize(w,h);
 

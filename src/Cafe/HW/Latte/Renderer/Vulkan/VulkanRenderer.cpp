@@ -2102,7 +2102,9 @@ void VulkanRenderer::WaitForNextFinishedCommandBuffer()
 {
 	cemu_assert_debug(m_commandBufferSyncIndex != m_commandBufferIndex);
 	// wait on least recently submitted command buffer
+	uint64 waitStart = LattePerfStatAccumulator::now();
 	VkResult result = vkWaitForFences(m_logicalDevice, 1, &m_cmd_buffer_fences[m_commandBufferSyncIndex], true, UINT64_MAX);
+	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(waitStart);
 	if (result == VK_TIMEOUT)
 	{
 		cemuLog_log(LogType::Force, "vkWaitForFences: Returned VK_TIMEOUT on infinite fence");
@@ -3113,12 +3115,16 @@ void VulkanRenderer::SwapBuffer(bool mainWindow)
 		if(chainInfo.m_queueDepth >= chainInfo.m_maxQueued)
 		{
 			uint64 waitFrameId = chainInfo.m_presentId - chainInfo.m_queueDepth;
+			uint64 presentWaitStart = LattePerfStatAccumulator::now();
 			vkWaitForPresentKHR(m_logicalDevice, chainInfo.m_swapchain, waitFrameId, 40'000'000);
+			performanceMonitor.load.gpuThreadWaitHostGPU.addSince(presentWaitStart);
 			chainInfo.m_queueDepth--;
 		}
 	}
 
+	uint64 presentStart = LattePerfStatAccumulator::now();
 	VkResult result = vkQueuePresentKHR(m_presentQueue, &presentInfo);
+	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(presentStart);
 	if (result < 0 && result != VK_ERROR_OUT_OF_DATE_KHR)
 	{
 		throw std::runtime_error(fmt::format("Failed to present image: {}", result));

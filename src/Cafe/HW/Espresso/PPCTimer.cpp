@@ -79,8 +79,26 @@ int PPCTimer_initThread()
 void PPCTimer_init()
 {
 #if defined(__aarch64__)
-	// the ARM generic timer reports its exact frequency, no need for a slow (3 second) estimation
+	// the ARM generic timer reports its frequency, no need for a slow (3 second) estimation
+	// some firmwares do not program CNTFRQ_EL0 correctly (the kernel then takes the rate from the device tree)
+	// so verify it against the system clock with a short measurement. A wrong value would make the emulated time run too fast or too slow
 	_rdtscFrequency = __rdtsc_frequency();
+	{
+		auto clockStart = std::chrono::steady_clock::now();
+		uint64 tscStart = __rdtsc();
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		uint64 tscEnd = __rdtsc();
+		auto clockEnd = std::chrono::steady_clock::now();
+		uint64 elapsedNs = (uint64)std::chrono::duration_cast<std::chrono::nanoseconds>(clockEnd - clockStart).count();
+		uint64 measuredFrequency = elapsedNs ? muldiv64(tscEnd - tscStart, 1000000000ULL, elapsedNs) : 0;
+		if (measuredFrequency != 0 && (_rdtscFrequency == 0 || measuredFrequency * 100 < _rdtscFrequency * 97 || measuredFrequency * 100 > _rdtscFrequency * 103))
+		{
+			cemuLog_log(LogType::Force, "Timer: reported counter frequency {}Hz does not match measured frequency {}Hz, using the measured one", _rdtscFrequency, measuredFrequency);
+			_rdtscFrequency = measuredFrequency;
+		}
+		else
+			cemuLog_log(LogType::Force, "Timer: counter frequency {}Hz (measured {}Hz)", _rdtscFrequency, measuredFrequency);
+	}
 	if (_rdtscFrequency == 0)
 	{
 		std::thread t(PPCTimer_initThread);

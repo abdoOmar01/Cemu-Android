@@ -1,0 +1,23 @@
+#pragma once
+
+// Helpers for placing performance critical host threads on CPUs with cores of different speed (ARM big.LITTLE)
+// and for telling the OS how busy they are (Android performance hint API)
+
+enum class HostThreadRole
+{
+	EmulatedMainCore, // host thread running the emulated main PPC core
+	GPU, // Latte GPU thread
+	Count
+};
+
+namespace HostThreadPerformance
+{
+	// to be called from the thread itself
+	// pins the thread to the fastest CPU cores (if pinFastCores is set and the CPU has cores of different speed)
+	// and adds it to the performance hint session (if usePerformanceHint is set and the OS supports it)
+	void SetupCurrentThread(HostThreadRole role, bool pinFastCores, bool usePerformanceHint);
+
+	// report how busy the most loaded critical thread was since the last report (0.0 - 1.0)
+	// the OS raises CPU clocks when the load is above the target and may lower them when it is below
+	void ReportLoad(float busyFraction);
+}

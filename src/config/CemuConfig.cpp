@@ -30,6 +30,8 @@ void CemuConfig::Load(XMLConfigParser& parser)
 	mlc_path = mlc;
 
 	permanent_storage = parser.get("permanent_storage", permanent_storage);
+	cpu_fast_core_affinity = parser.get("cpu_fast_core_affinity", cpu_fast_core_affinity);
+	cpu_performance_hint = parser.get("cpu_performance_hint", cpu_performance_hint);
 	
 	language = parser.get<sint32>("language", 0);
 	use_discord_presence = parser.get("use_discord_presence", true);
@@ -361,6 +363,8 @@ void CemuConfig::Save(XMLConfigParser& parser)
 	config.set("advanced_ppc_logging", advanced_ppc_logging.GetValue());
 	config.set("mlc_path", mlc_path.GetValue().c_str());
 	config.set<bool>("permanent_storage", permanent_storage);
+	config.set<bool>("cpu_fast_core_affinity", cpu_fast_core_affinity);
+	config.set<bool>("cpu_performance_hint", cpu_performance_hint);
 	config.set<sint32>("language", language);
 	config.set<bool>("use_discord_presence", use_discord_presence);
 	config.set<bool>("fullscreen_menubar", fullscreen_menubar);
