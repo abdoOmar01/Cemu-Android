@@ -193,6 +193,10 @@ public:
 	SwapchainInfoVk& GetChainInfo(bool mainWindow) const;
 
 	void StopUsingPadAndWait();
+	// surface lifecycle (Android): called from the UI thread, the actual work is done by the render thread
+	void StopUsingSurfaceAndWait(bool mainWindow); // destroy swapchain because the window surface is going away
+	void RequestSurfaceRecreation(bool mainWindow); // window surface was replaced, recreate surface and swapchain
+	bool HasSurface(bool mainWindow) const { return GetChainInfoPtr(mainWindow) != nullptr; }
 	bool IsPadWindowActive() override;
 
 	void HandleScreenshotRequest(LatteTextureView* texView, bool padView) override;
@@ -425,6 +429,9 @@ private:
 
 	std::unique_ptr<SwapchainInfoVk> m_mainSwapchainInfo{}, m_padSwapchainInfo{};
 	std::atomic_flag m_destroyPadSwapchainNextAcquire{};
+	std::atomic_flag m_destroyMainSwapchainNextAcquire{};
+	std::atomic_bool m_recreateSurfacePending[2]{}; // indexed by mainWindow
+	bool ProcessSurfaceRequests(bool mainWindow); // render thread only. Returns false if the swapchain must not be used right now
 	bool IsSwapchainInfoValid(bool mainWindow) const;
 
 	VkRenderPass m_imguiRenderPass = VK_NULL_HANDLE;

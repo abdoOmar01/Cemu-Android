@@ -194,17 +194,17 @@ Java_info_cemu_cemu_nativeinterface_NativeEmulation_setDPI([[maybe_unused]] JNIE
 extern "C" [[maybe_unused]] JNIEXPORT void JNICALL
 Java_info_cemu_cemu_nativeinterface_NativeEmulation_clearSurface([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz, jboolean is_main_canvas)
 {
-	if (!is_main_canvas)
-	{
-		auto renderer = static_cast<VulkanRenderer*>(g_renderer.get());
-		if (renderer)
-			renderer->StopUsingPadAndWait();
-	}
+	// the window surface is about to be destroyed (e.g. app moved to background), stop presenting to it
+	auto renderer = static_cast<VulkanRenderer*>(g_renderer.get());
+	if (renderer)
+		renderer->StopUsingSurfaceAndWait(is_main_canvas);
 }
 extern "C" [[maybe_unused]] JNIEXPORT void JNICALL
 Java_info_cemu_cemu_nativeinterface_NativeEmulation_recreateRenderSurface([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz, jboolean is_main_canvas)
 {
-	// TODO
+	auto renderer = static_cast<VulkanRenderer*>(g_renderer.get());
+	if (renderer && renderer->HasSurface(is_main_canvas))
+		renderer->RequestSurfaceRecreation(is_main_canvas);
 }
 
 extern "C" [[maybe_unused]] JNIEXPORT jboolean JNICALL
@@ -230,7 +230,15 @@ Java_info_cemu_cemu_nativeinterface_NativeEmulation_setSurface(JNIEnv* env, [[ma
 			GuiSystem::getWindowPhysSize(width, height);
 		else
 			GuiSystem::getPadWindowPhysSize(width, height);
-		VulkanRenderer::GetInstance()->InitializeSurface({width, height}, is_main_canvas);
+		auto renderer = VulkanRenderer::GetInstance();
+		if (renderer->HasSurface(is_main_canvas))
+		{
+			// the surface was replaced (e.g. app returned from background)
+			// swapchain objects are in use by the render thread, let it recreate them
+			renderer->RequestSurfaceRecreation(is_main_canvas);
+		}
+		else
+			renderer->InitializeSurface({width, height}, is_main_canvas);
 	});
 }
 

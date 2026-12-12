@@ -27,7 +27,7 @@ fun GraphicsSettingsScreen(navigateBack: () -> Unit, goToCustomDriversSettings: 
         rememberSaveable { NativeEmulation.supportsLoadingCustomDriver() }
 
     ScreenContent(
-        appBarText = stringResource(R.string.general_settings),
+        appBarText = stringResource(R.string.graphics_settings),
         navigateBack = navigateBack,
     ) {
 //        if (supportsLoadingCustomDrivers) {

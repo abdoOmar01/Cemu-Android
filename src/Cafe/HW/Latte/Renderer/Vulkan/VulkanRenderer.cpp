@@ -788,8 +788,72 @@ SwapchainInfoVk& VulkanRenderer::GetChainInfo(bool mainWindow) const
 
 void VulkanRenderer::StopUsingPadAndWait()
 {
-	m_destroyPadSwapchainNextAcquire.test_and_set();
-	m_destroyPadSwapchainNextAcquire.wait(true);
+	StopUsingSurfaceAndWait(false);
+}
+
+void VulkanRenderer::StopUsingSurfaceAndWait(bool mainWindow)
+{
+	if (!GetChainInfoPtr(mainWindow))
+		return;
+	auto& destroyFlag = mainWindow ? m_destroyMainSwapchainNextAcquire : m_destroyPadSwapchainNextAcquire;
+	destroyFlag.test_and_set();
+	// the render thread destroys the swapchain the next time it tries to use it
+	// don't block the UI thread indefinitely if the render thread isn't presenting (e.g. emulation not started yet)
+	// the native window is kept alive by our reference, so a late destruction is safe
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+	while (destroyFlag.test())
+	{
+		if (std::chrono::steady_clock::now() >= deadline)
+		{
+			cemuLog_log(LogType::Force, "Vulkan: Render thread did not release the {} swapchain in time", mainWindow ? "TV" : "pad");
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+}
+
+void VulkanRenderer::RequestSurfaceRecreation(bool mainWindow)
+{
+	m_recreateSurfacePending[mainWindow ? 1 : 0].store(true);
+}
+
+bool VulkanRenderer::ProcessSurfaceRequests(bool mainWindow)
+{
+	auto& destroyFlag = mainWindow ? m_destroyMainSwapchainNextAcquire : m_destroyPadSwapchainNextAcquire;
+	if (destroyFlag.test())
+	{
+		if (IsSwapchainInfoValid(mainWindow))
+			RecreateSwapchain(mainWindow, true);
+		destroyFlag.clear();
+		destroyFlag.notify_all();
+		return false;
+	}
+	if (m_recreateSurfacePending[mainWindow ? 1 : 0].exchange(false))
+	{
+		SubmitCommandBuffer();
+		WaitDeviceIdle();
+		if (mainWindow)
+			ImGui_ImplVulkan_Shutdown();
+		Vector2i size;
+		if (mainWindow)
+			GuiSystem::getWindowPhysSize(size.x, size.y);
+		else
+			GuiSystem::getPadWindowPhysSize(size.x, size.y);
+		auto& chainInfoPtr = mainWindow ? m_mainSwapchainInfo : m_padSwapchainInfo;
+		chainInfoPtr.reset(); // destroys the old swapchain and surface
+		try
+		{
+			chainInfoPtr = std::make_unique<SwapchainInfoVk>(mainWindow, size);
+			chainInfoPtr->Create();
+		}
+		catch (const std::exception& ex)
+		{
+			cemuLog_log(LogType::Force, "Vulkan: Failed to recreate {} surface: {}", mainWindow ? "TV" : "pad", ex.what());
+		}
+		if (mainWindow && IsSwapchainInfoValid(true))
+			ImguiInit();
+	}
+	return true;
 }
 
 bool VulkanRenderer::IsPadWindowActive()
@@ -2813,16 +2877,12 @@ VkPipeline VulkanRenderer::backbufferBlit_createGraphicsPipeline(VkDescriptorSet
 
 bool VulkanRenderer::AcquireNextSwapchainImage(bool mainWindow)
 {
+	if (!ProcessSurfaceRequests(mainWindow))
+		return false;
+
 	if(!IsSwapchainInfoValid(mainWindow))
 		return false;
 
-	if(!mainWindow && m_destroyPadSwapchainNextAcquire.test())
-	{
-		RecreateSwapchain(mainWindow, true);
-		m_destroyPadSwapchainNextAcquire.clear();
-		m_destroyPadSwapchainNextAcquire.notify_all();
-		return false;
-	}
 	auto& chainInfo = GetChainInfo(mainWindow);
 
 	if (chainInfo.swapchainImageIndex != -1)
@@ -2864,7 +2924,7 @@ void VulkanRenderer::RecreateSwapchain(bool mainWindow, bool skipCreate)
 		chainInfo.Create();
 	}
 
-	if (mainWindow)
+	if (mainWindow && !skipCreate)
 		ImguiInit();
 }
 
@@ -3008,6 +3068,10 @@ void VulkanBenchmarkPrintResults();
 void VulkanRenderer::SwapBuffers(bool swapTV, bool swapDRC)
 {
 	SubmitCommandBuffer();
+
+	// handle surface destruction/recreation requests even while there is no valid swapchain
+	ProcessSurfaceRequests(true);
+	ProcessSurfaceRequests(false);
 
 	if (swapTV && IsSwapchainInfoValid(true))
 		SwapBuffer(true);
