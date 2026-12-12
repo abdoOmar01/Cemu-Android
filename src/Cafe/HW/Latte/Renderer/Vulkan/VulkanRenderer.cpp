@@ -322,6 +322,8 @@ void VulkanRenderer::GetDeviceFeatures()
 	// get limits
 	m_featureControl.limits.minUniformBufferOffsetAlignment = std::max(prop2.properties.limits.minUniformBufferOffsetAlignment, (VkDeviceSize)4);
 	m_featureControl.limits.nonCoherentAtomSize = std::max(prop2.properties.limits.nonCoherentAtomSize, (VkDeviceSize)4);
+	m_featureControl.limits.maxVertexInputAttributes = prop2.properties.limits.maxVertexInputAttributes;
+	m_featureControl.limits.maxVertexInputBindings = prop2.properties.limits.maxVertexInputBindings;
 	cemuLog_log(LogType::Force, fmt::format("VulkanLimits: UBAlignment {0} nonCoherentAtomSize {1}", prop2.properties.limits.minUniformBufferOffsetAlignment, prop2.properties.limits.nonCoherentAtomSize));
 }
 
@@ -441,6 +443,12 @@ VulkanRenderer::VulkanRenderer()
 
 	DetermineVendor();
 	GetDeviceFeatures();
+
+	// devices without geometry shaders (e.g. ARM Mali) can't use the GS based RECTS emulation
+	m_featureControl.mode.useRectEmulationInVS = !m_featureControl.deviceFeatures.geometry_shader && !m_featureControl.deviceExtensions.nv_fill_rectangle;
+	if (m_featureControl.mode.useRectEmulationInVS)
+		cemuLog_log(LogType::Force, "Vulkan: Geometry shaders not supported. RECTS primitives will be emulated in the vertex shader and draws which require a game geometry shader are skipped");
+	RendererShader::SetRectVSVariantEnabled(m_featureControl.mode.useRectEmulationInVS);
 
 	// init memory manager
 	memoryManager.reset(new VKRMemoryManager(this));

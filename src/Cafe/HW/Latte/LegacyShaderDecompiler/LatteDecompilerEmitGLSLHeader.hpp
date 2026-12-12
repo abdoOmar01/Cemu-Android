@@ -243,8 +243,26 @@ namespace LatteDecompiler
 					cemu_assert_debug(decompilerContext->output->resourceMappingVK.attributeMapping[i] >= 0);
 					cemu_assert_debug(decompilerContext->output->resourceMappingGL.attributeMapping[i] == decompilerContext->output->resourceMappingVK.attributeMapping[i]);
 
-					shaderSrc->addFmt("ATTR_LAYOUT({}, {}) in uvec4 attrDataSem{};" _CRLF, (sint32)decompilerContext->output->resourceMappingVK.setIndex, (sint32)decompilerContext->output->resourceMappingVK.attributeMapping[i], i);
+					if (decompilerContext->emitRectVSVariant)
+					{
+						// three copies of every attribute, one for each vertex of a rect
+						// in regular (non-rect) mode only the first copy is used
+						const sint32 setIndex = (sint32)decompilerContext->output->resourceMappingVK.setIndex;
+						const sint32 location = (sint32)decompilerContext->output->resourceMappingVK.attributeMapping[i];
+						const sint32 locationStride = (sint32)decompilerContext->rectVSAttributeLocationCount;
+						for (sint32 k = 0; k < 3; k++)
+							shaderSrc->addFmt("ATTR_LAYOUT({}, {}) in uvec4 attrDataSemIn{}_{};" _CRLF, setIndex, location + k * locationStride, i, k);
+						shaderSrc->addFmt("uvec4 attrDataSem{};" _CRLF, i);
+					}
+					else
+						shaderSrc->addFmt("ATTR_LAYOUT({}, {}) in uvec4 attrDataSem{};" _CRLF, (sint32)decompilerContext->output->resourceMappingVK.setIndex, (sint32)decompilerContext->output->resourceMappingVK.attributeMapping[i], i);
 				}
+			}
+			if (decompilerContext->emitRectVSVariant)
+			{
+				shaderSrc->addFmt("layout(constant_id = {}) const bool latteRectMode = false;" _CRLF, LATTE_VK_SPECCONST_RECT_MODE);
+				shaderSrc->add("int latteVertexId;" _CRLF);
+				shaderSrc->add("int latteInstanceId;" _CRLF);
 			}
 		}
 	}
@@ -260,8 +278,17 @@ namespace LatteDecompiler
 		src->add("#define TEXTURE_LAYOUT(__glLocation, __vkSet, __vkLocation) layout(set = __vkSet, binding = __vkLocation)" _CRLF);
 		if (decompilerContext->shaderType == LatteConst::ShaderType::Vertex || decompilerContext->shaderType == LatteConst::ShaderType::Geometry)
 		{
-			src->add("#define gl_VertexID gl_VertexIndex" _CRLF);
-			src->add("#define gl_InstanceID gl_InstanceIndex" _CRLF);
+			if (decompilerContext->emitRectVSVariant)
+			{
+				// vertex and instance index are provided by the wrapper main() (see LatteDecompiler_emitRectVSMain)
+				src->add("#define gl_VertexID latteVertexId" _CRLF);
+				src->add("#define gl_InstanceID latteInstanceId" _CRLF);
+			}
+			else
+			{
+				src->add("#define gl_VertexID gl_VertexIndex" _CRLF);
+				src->add("#define gl_InstanceID gl_InstanceIndex" _CRLF);
+			}
 			if (decompilerContext->analyzer.hasStreamoutWrite)
 				src->add("#define XFB_BLOCK_LAYOUT(__bufferIndex, __stride, __location) layout(location = __location, xfb_buffer = __bufferIndex, xfb_stride = __stride, xfb_offset = 0)" _CRLF);
 
@@ -390,6 +417,9 @@ namespace LatteDecompiler
 				src->add("noperspective ");
 			src->add("out");
 			src->addFmt(" vec4 passParameterSem{};" _CRLF, psInputTable->import[psInputIndex].semanticId);
+			auto& semList = shaderContext->rectVSPassParameterSemanticIds;
+			if (std::find(semList.begin(), semList.end(), (uint32)psInputTable->import[psInputIndex].semanticId) == semList.end())
+				semList.emplace_back(psInputTable->import[psInputIndex].semanticId);
 		}
 
 		// TODO: fix this

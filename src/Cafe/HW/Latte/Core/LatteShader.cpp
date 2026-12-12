@@ -688,6 +688,8 @@ void LatteShader_GetDecompilerOptions(LatteDecompilerOptions& options, LatteCons
 	{
 		options.useTFViaSSBO = VulkanRenderer::GetInstance()->UseTFViaSSBO();
 		options.spirvInstrinsics.hasRoundingModeRTEFloat32 = VulkanRenderer::GetInstance()->HasSPRIVRoundingModeRTE32();
+		options.emitRectVSVariant = VulkanRenderer::GetInstance()->UseRectEmulationInVertexShader();
+		options.maxVertexInputAttributes = VulkanRenderer::GetInstance()->GetMaxVertexInputAttributes();
 	}
 	options.strictMul = g_current_game_profile->GetAccurateShaderMul() != AccurateShaderMulOption::False;
 }

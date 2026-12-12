@@ -259,6 +259,10 @@ struct LatteDecompilerShaderContext
 
 	// emitter
 	bool hasUniformVarBlock;
+	// RECTS emulation in vertex shader (see LatteDecompilerOptions::emitRectVSVariant)
+	bool emitRectVSVariant{};
+	uint32 rectVSAttributeLocationCount{};
+	std::vector<uint32> rectVSPassParameterSemanticIds; // semantic ids of all passParameterSem* outputs
 	sint32 currentBindingPointVK{};
 	struct ALUClauseTemporariesState* aluPVPSState{nullptr};
 	// misc

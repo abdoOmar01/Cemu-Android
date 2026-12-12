@@ -1577,7 +1577,16 @@ void VulkanRenderer::draw_execute(uint32 baseVertex, uint32 baseInstance, uint32
 	}
 
 	// draw
-	if (hostIndexType != INDEX_TYPE::NONE)
+	if (pipeline_info->rectEmulationVS)
+	{
+		// RECTS expanded in the vertex shader (no geometry shader support)
+		if (!draw_executeRectsInVertexShader(pipeline_info, baseVertex, instanceCount, count, hostIndexType))
+		{
+			LatteGPUState.drawCallCounter++;
+			return;
+		}
+	}
+	else if (hostIndexType != INDEX_TYPE::NONE)
 		vkCmdDrawIndexed(m_state.currentCommandBuffer, hostIndexCount, instanceCount, 0, baseVertex, baseInstance);
 	else
 		vkCmdDraw(m_state.currentCommandBuffer, count, instanceCount, baseVertex, baseInstance);
@@ -1585,6 +1594,65 @@ void VulkanRenderer::draw_execute(uint32 baseVertex, uint32 baseInstance, uint32
 	LatteStreamout_FinishDrawcall(m_useHostMemoryForCache);
 
 	LatteGPUState.drawCallCounter++;
+}
+
+// draw RECTS primitives using the RECTS emulation variant of the vertex shader
+// every rect is drawn as one instance with 6 vertices (2 triangles). The three input vertices of each rect are fetched via
+// instance-rate bindings (see PipelineCompiler::InitVertexInputStateRectVSVariant). gl_VertexIndex encodes baseVertex * 8 + corner
+// returns false if the draw cannot be emulated
+bool VulkanRenderer::draw_executeRectsInVertexShader(PipelineInfo* pipelineInfo, uint32 baseVertex, uint32 instanceCount, uint32 count, Renderer::INDEX_TYPE hostIndexType)
+{
+	LatteFetchShader* fetchShader = pipelineInfo->fetchShader;
+	if (hostIndexType != INDEX_TYPE::NONE || instanceCount != 1 || !fetchShader || baseVertex >= (1u << 28))
+	{
+		static bool s_loggedOnce = false;
+		if (!s_loggedOnce)
+		{
+			cemuLog_log(LogType::Force, "Vulkan: Indexed or instanced RECTS draws are not supported without geometry shaders. Draws will be skipped");
+			s_loggedOnce = true;
+		}
+		return false;
+	}
+	const uint32 rectCount = count / 3;
+	if (rectCount == 0)
+		return true;
+	const uint32 groupCount = (uint32)fetchShader->bufferGroups.size();
+	cemu_assert_debug(groupCount * 3 <= m_featureControl.limits.maxVertexInputBindings);
+	for (uint32 groupIndex = 0; groupIndex < groupCount; groupIndex++)
+	{
+		uint32 bufferIndex = fetchShader->bufferGroups[groupIndex].attributeBufferIndex;
+		uint32 bufferBaseRegisterIndex = mmSQ_VTX_ATTRIBUTE_BLOCK_START + bufferIndex * 7;
+		uint32 bufferStride = (LatteGPUState.contextRegister[bufferBaseRegisterIndex + 2] >> 11) & 0xFFFF;
+		VkBuffer buffer;
+		VkDeviceSize baseOffset;
+		if (m_useHostMemoryForCache)
+		{
+			MPTR bufferAddress = LatteGPUState.contextRegister[bufferBaseRegisterIndex + 0];
+			if (bufferAddress == MPTR_NULL)
+				bufferAddress = 0x10000000;
+			buffer = m_importedMem;
+			baseOffset = bufferAddress - m_importedMemBaseAddress;
+		}
+		else
+		{
+			// offset of the vertex data in the buffer cache, set by LatteBufferCache_Sync() for this drawcall
+			uint32 cacheOffset = m_state.currentVertexBinding[bufferIndex].offset;
+			if (cacheOffset == 0xFFFFFFFF)
+				return false; // bound via stride workaround buffer, not supported
+			buffer = m_bufferCache;
+			baseOffset = cacheOffset;
+		}
+		for (uint32 k = 0; k < 3; k++)
+		{
+			VkDeviceSize offset = baseOffset + (VkDeviceSize)(baseVertex + k) * bufferStride;
+			vkCmdBindVertexBuffers(m_state.currentCommandBuffer, k * groupCount + groupIndex, 1, &buffer, &offset);
+		}
+	}
+	// the rect bindings alias the regular vertex buffer bindings, force a rebind for the next drawcall
+	for (uint32 i = 0; i < std::min<uint32>(groupCount * 3, LATTE_MAX_VERTEX_BUFFERS); i++)
+		m_state.currentVertexBinding[i].offset = 0xFFFFFFFF;
+	vkCmdDraw(m_state.currentCommandBuffer, 6, rectCount, baseVertex * 8, 0);
+	return true;
 }
 
 // used in place of vertex/uniform caching when direct memory access is possible

@@ -18,6 +18,8 @@ uint32 RendererShader::GeneratePrecompiledCacheId()
 
 	// settings that can influence shaders
 	v += (uint32)g_current_game_profile->GetAccurateShaderMul() * 133;
+	if (s_rectVSVariantEnabled)
+		v += 0x52454354; // vertex shaders contain the RECTS emulation path
 
 	return v;
 }

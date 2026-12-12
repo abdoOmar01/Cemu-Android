@@ -394,6 +394,9 @@ bool PipelineCompiler::InitShaderStages(VulkanRenderer* vkRenderer, RendererShad
 	cemu_assert_debug(vkPixelShader == nullptr || vkPixelShader->IsCompiled());
 	cemu_assert_debug(vkGeometryShader == nullptr || vkGeometryShader->IsCompiled());
 
+	if (m_isUnsupportedPipeline)
+		return false; // pipeline requires features the device doesn't support
+
 	if ((vkVertexShader && vkVertexShader->GetShaderModule() == VK_NULL_HANDLE) ||
 		(vkGeometryShader && vkGeometryShader->GetShaderModule() == VK_NULL_HANDLE) ||
 		(vkPixelShader && vkPixelShader->GetShaderModule() == VK_NULL_HANDLE))
@@ -403,7 +406,10 @@ bool PipelineCompiler::InitShaderStages(VulkanRenderer* vkRenderer, RendererShad
 	}
 
 	if (vkVertexShader)
+	{
 		shaderStages.emplace_back(vkRenderer->CreatePipelineShaderStageCreateInfo(VK_SHADER_STAGE_VERTEX_BIT, vkVertexShader->GetShaderModule(), "main"));
+		// specialization info for the RECTS emulation path is attached in UpdateSpecializationInfo()
+	}
 
 	if (vkGeometryShader)
 		shaderStages.emplace_back(vkRenderer->CreatePipelineShaderStageCreateInfo(VK_SHADER_STAGE_GEOMETRY_BIT, vkGeometryShader->GetShaderModule(), "main"));
@@ -416,8 +422,34 @@ bool PipelineCompiler::InitShaderStages(VulkanRenderer* vkRenderer, RendererShad
 	return true;
 }
 
+// (re)attach specialization constants to the shader stages
+// pointers to members are refreshed every time because the PipelineCompiler object can be moved in memory
+void PipelineCompiler::UpdateSpecializationInfo()
+{
+	if (!m_useRectVSEmulation)
+		return;
+	m_specConstRectMode = VK_TRUE;
+	m_specMapEntryRectMode.constantID = LATTE_VK_SPECCONST_RECT_MODE;
+	m_specMapEntryRectMode.offset = 0;
+	m_specMapEntryRectMode.size = sizeof(VkBool32);
+	m_specInfoRectMode.mapEntryCount = 1;
+	m_specInfoRectMode.pMapEntries = &m_specMapEntryRectMode;
+	m_specInfoRectMode.dataSize = sizeof(VkBool32);
+	m_specInfoRectMode.pData = &m_specConstRectMode;
+	for (auto& stage : shaderStages)
+	{
+		if (stage.stage == VK_SHADER_STAGE_VERTEX_BIT)
+			stage.pSpecializationInfo = &m_specInfoRectMode;
+	}
+}
+
 void PipelineCompiler::InitVertexInputState(const LatteContextRegister& latteRegister, LatteDecompilerShader* vertexShader, LatteFetchShader* fetchShader)
 {
+	if (vertexShader && vertexShader->hasRectVSVariant)
+	{
+		InitVertexInputStateRectVSVariant(latteRegister, vertexShader, fetchShader);
+		return;
+	}
 	vertexInputAttributeDescription.reserve(16);
 	vertexInputBindingDescription.reserve(fetchShader->bufferGroups.size());
 
@@ -473,6 +505,78 @@ void PipelineCompiler::InitVertexInputState(const LatteContextRegister& latteReg
 		}
 		entry.binding = bufferIndex;
 		vertexInputBindingDescription.emplace_back(entry);
+	}
+
+	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	vertexInputInfo.vertexBindingDescriptionCount = vertexInputBindingDescription.size();
+	vertexInputInfo.pVertexBindingDescriptions = vertexInputBindingDescription.data();
+	vertexInputInfo.vertexAttributeDescriptionCount = vertexInputAttributeDescription.size();
+	vertexInputInfo.pVertexAttributeDescriptions = vertexInputAttributeDescription.data();
+}
+
+// vertex input state for vertex shaders which were compiled with the RECTS emulation variant
+// these shaders declare three copies of every attribute (location + k * L, k = 0..2, L = rectVSAttributeLocationCount)
+// regular mode: copies 1 and 2 are unused but still need to be fed, so they alias copy 0
+// RECTS mode: copy k is sourced from binding (k * groupCount + groupIndex), an instance-rate binding with 3x the stride
+//             whose base offset points at vertex (baseVertex + k). Every instance is one rect (see VulkanRenderer::draw_execute)
+void PipelineCompiler::InitVertexInputStateRectVSVariant(const LatteContextRegister& latteRegister, LatteDecompilerShader* vertexShader, LatteFetchShader* fetchShader)
+{
+	const uint32 locationStride = vertexShader->rectVSAttributeLocationCount;
+	const uint32 groupCount = (uint32)fetchShader->bufferGroups.size();
+	vertexInputAttributeDescription.reserve(16 * 3);
+	vertexInputBindingDescription.reserve(groupCount * 3);
+
+	for (uint32 groupIndex = 0; groupIndex < groupCount; groupIndex++)
+	{
+		auto& bufferGroup = fetchShader->bufferGroups[groupIndex];
+		std::optional<LatteConst::VertexFetchType2> fetchType;
+		uint32 bufferIndex = bufferGroup.attributeBufferIndex;
+
+		for (sint32 j = 0; j < bufferGroup.attribCount; ++j)
+		{
+			auto& attr = bufferGroup.attrib[j];
+			uint32 location = vertexShader->resourceMapping.attributeMapping[attr.semanticId];
+			if (location == (uint32)-1)
+				continue; // attribute not used?
+			for (uint32 k = 0; k < 3; k++)
+			{
+				VkVertexInputAttributeDescription entry{};
+				entry.location = location + k * locationStride;
+				entry.offset = attr.offset;
+				entry.binding = m_useRectVSEmulation ? (k * groupCount + groupIndex) : attr.attributeBufferIndex;
+				entry.format = GetVertexFormat(attr.format);
+				vertexInputAttributeDescription.emplace_back(entry);
+			}
+			if (!fetchType.has_value())
+				fetchType = attr.fetchType;
+		}
+
+		uint32 bufferBaseRegisterIndex = mmSQ_VTX_ATTRIBUTE_BLOCK_START + bufferIndex * 7;
+		uint32 bufferStride = (latteRegister.GetRawView()[bufferBaseRegisterIndex + 2] >> 11) & 0xFFFF;
+
+		if (m_useRectVSEmulation)
+		{
+			cemu_assert_debug(!fetchType.has_value() || fetchType == LatteConst::VertexFetchType2::VERTEX_DATA);
+			for (uint32 k = 0; k < 3; k++)
+			{
+				VkVertexInputBindingDescription entry{};
+				entry.binding = k * groupCount + groupIndex;
+				entry.stride = bufferStride * 3;
+				entry.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+				vertexInputBindingDescription.emplace_back(entry);
+			}
+		}
+		else
+		{
+			VkVertexInputBindingDescription entry{};
+			entry.binding = bufferIndex;
+			entry.stride = bufferStride;
+			if (fetchType == LatteConst::VertexFetchType2::INSTANCE_DATA)
+				entry.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+			else
+				entry.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+			vertexInputBindingDescription.emplace_back(entry);
+		}
 	}
 
 	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -892,9 +996,61 @@ bool PipelineCompiler::InitFromCurrentGPUState(PipelineInfo* pipelineInfo, const
 	// if required generate RECT emulation geometry shader
 	if (!vkRenderer->m_featureControl.deviceExtensions.nv_fill_rectangle && isPrimitiveRect)
 	{
-		cemu_assert(m_vkGeometryShader == nullptr); // todo - handle cases where the game already provides a GS
-		m_rectEmulationGS = rectsEmulationGS_generate(pipelineInfo->vertexShader, latteRegister);
-		pipelineInfo->rectEmulationGS = m_rectEmulationGS;
+		if (vkRenderer->UseRectEmulationInVertexShader())
+		{
+			// no geometry shader support, expand rects in the vertex shader instead
+			bool canEmulate = m_vkGeometryShader == nullptr && pipelineInfo->vertexShader && pipelineInfo->vertexShader->hasRectVSVariant && m_fetchShader;
+			if (canEmulate)
+			{
+				if (m_fetchShader->bufferGroups.size() * 3 > vkRenderer->GetMaxVertexInputBindings())
+					canEmulate = false;
+				for (auto& bufferGroup : m_fetchShader->bufferGroups)
+				{
+					// each rect fetches its three vertices via instance-rate bindings with 3x the stride
+					// 2048 is the minimum guaranteed maxVertexInputBindingStride
+					uint32 bufferStride = (latteRegister.GetRawView()[mmSQ_VTX_ATTRIBUTE_BLOCK_START + bufferGroup.attributeBufferIndex * 7 + 2] >> 11) & 0xFFFF;
+					if (bufferStride * 3 > 2048)
+						canEmulate = false;
+					for (sint32 j = 0; j < bufferGroup.attribCount; ++j)
+					{
+						if (bufferGroup.attrib[j].fetchType == LatteConst::VertexFetchType2::INSTANCE_DATA)
+							canEmulate = false; // instanced rects are not supported
+					}
+				}
+			}
+			if (canEmulate)
+			{
+				m_useRectVSEmulation = true;
+				pipelineInfo->rectEmulationVS = true;
+			}
+			else
+			{
+				static bool s_loggedOnce = false;
+				if (!s_loggedOnce)
+				{
+					cemuLog_log(LogType::Force, "Vulkan: Unable to emulate RECTS primitive in vertex shader for shader {:016x}. Draws will be skipped", pipelineInfo->vertexShader ? pipelineInfo->vertexShader->baseHash : 0);
+					s_loggedOnce = true;
+				}
+				m_isUnsupportedPipeline = true;
+			}
+		}
+		else
+		{
+			cemu_assert(m_vkGeometryShader == nullptr); // todo - handle cases where the game already provides a GS
+			m_rectEmulationGS = rectsEmulationGS_generate(pipelineInfo->vertexShader, latteRegister);
+			pipelineInfo->rectEmulationGS = m_rectEmulationGS;
+		}
+	}
+	else if (m_vkGeometryShader && !vkRenderer->SupportsGeometryShader())
+	{
+		// the game uses a geometry shader but the device doesn't support them
+		static bool s_loggedOnce = false;
+		if (!s_loggedOnce)
+		{
+			cemuLog_log(LogType::Force, "Vulkan: Game uses geometry shaders which are not supported by this device. Affected draws will be skipped");
+			s_loggedOnce = true;
+		}
+		m_isUnsupportedPipeline = true;
 	}
 
 	// ##########################################################################################################################################
@@ -977,6 +1133,7 @@ bool PipelineCompiler::Compile(bool forceCompile, bool isRenderThread, bool show
 		if (!InitShaderStages(vkRenderer, m_vkVertexShader, m_vkPixelShader, m_vkGeometryShader))
 			return true; // invalid shaders, cannot compile
 	}
+	UpdateSpecializationInfo();
 
 	VkGraphicsPipelineCreateInfo pipelineInfo{};
 	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;

@@ -23,6 +23,9 @@ public:
 	virtual void SetUniform2fv(sint32 location, void* data, sint32 count) = 0;
 	virtual void SetUniform4iv(sint32 location, void* data, sint32 count) = 0;
 
+	// vertex shaders are generated differently when RECTS are emulated in the vertex shader, this affects the precompiled cache id
+	static void SetRectVSVariantEnabled(bool enabled) { s_rectVSVariantEnabled = enabled; }
+
 protected:
 	// if isGameShader is true, then baseHash and auxHash are valid
 	RendererShader(ShaderType type, uint64 baseHash, uint64 auxHash, bool isGameShader, bool isGfxPackShader)
@@ -32,6 +35,8 @@ protected:
 	static void GenerateShaderPrecompiledCacheFilename(ShaderType type, uint64 baseHash, uint64 auxHash, uint64& h1, uint64& h2);
 
 protected:
+	static inline bool s_rectVSVariantEnabled{false};
+
 	ShaderType m_type;
 	uint64 m_baseHash;	
 	uint64 m_auxHash;

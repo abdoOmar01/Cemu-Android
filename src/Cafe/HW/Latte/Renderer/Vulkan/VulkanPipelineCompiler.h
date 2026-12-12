@@ -15,11 +15,21 @@ private:
 
 	RendererShaderVk* m_rectEmulationGS{};
 
+	// RECTS emulation in vertex shader (for devices without geometry shader support)
+	bool m_useRectVSEmulation{false};
+	VkBool32 m_specConstRectMode{VK_TRUE};
+	VkSpecializationMapEntry m_specMapEntryRectMode{};
+	VkSpecializationInfo m_specInfoRectMode{};
+	// set if the pipeline cannot be created on this device (e.g. it requires a geometry shader). Draws using it are skipped
+	bool m_isUnsupportedPipeline{false};
+
 	bool InitShaderStages(VulkanRenderer* vkRenderer, RendererShaderVk* vkVertexShader, RendererShaderVk* vkPixelShader, RendererShaderVk* vkGeometryShader);
 
 	/* vertex input state */
 
 	void InitVertexInputState(const LatteContextRegister& latteRegister, LatteDecompilerShader* vertexShader, LatteFetchShader* fetchShader);
+	void InitVertexInputStateRectVSVariant(const LatteContextRegister& latteRegister, LatteDecompilerShader* vertexShader, LatteFetchShader* fetchShader);
+	void UpdateSpecializationInfo();
 	void InitInputAssemblyState(const Latte::LATTE_VGT_PRIMITIVE_TYPE::E_PRIMITIVE_TYPE primitiveMode);
 	void InitViewportState();
 	void InitRasterizerState(const LatteContextRegister& latteRegister, VulkanRenderer* vkRenderer, bool isPrimitiveRect, bool& usesDepthBias);

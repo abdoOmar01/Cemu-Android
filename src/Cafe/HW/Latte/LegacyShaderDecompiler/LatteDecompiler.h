@@ -195,6 +195,11 @@ struct LatteDecompilerShader
 	bool isCustomShader{ false };
 
 	uint32 outputParameterMask{ 0 };
+	// RECTS emulation without geometry shader (vertex shader only)
+	// if true, the vertex shader contains a code path which expands rects to two triangles
+	// it then expects three copies of each attribute at locations: location + k * rectVSAttributeLocationCount (k = 0..2)
+	bool hasRectVSVariant{ false };
+	uint8 rectVSAttributeLocationCount{ 0 };
 	// resource mapping (binding points)
 	LatteDecompilerShaderResourceMapping resourceMapping{};
 	// uniforms
@@ -262,11 +267,18 @@ struct LatteDecompilerOptions
 	bool strictMul{}; // if true, 0*anything=0 rule is emulated
 	// Vulkan-specific
 	bool useTFViaSSBO{ false };
-	struct  
+	// devices without geometry shader support (e.g. ARM Mali) emulate RECTS primitives in the vertex shader
+	// if set, vertex shaders are generated with an additional code path (selected via specialization constant) for this
+	bool emitRectVSVariant{ false };
+	uint32 maxVertexInputAttributes{ 16 };
+	struct
 	{
 		bool hasRoundingModeRTEFloat32{ false };
 	}spirvInstrinsics;
 };
+
+// specialization constant id used to enable the RECTS emulation path in vertex shaders
+#define LATTE_VK_SPECCONST_RECT_MODE	(0)
 
 struct LatteDecompilerOutput_t
 {

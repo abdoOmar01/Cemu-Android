@@ -3940,10 +3940,109 @@ void LatteDecompiler_emitAttributeImport(LatteDecompilerShaderContext* shaderCon
 	src->add(");" _CRLF);
 }
 
+// Emits the real main() for vertex shaders that support RECTS emulation without a geometry shader
+// The decompiled Latte vertex program is emitted as latteMain()
+// Regular mode (spec constant latteRectMode = false): latteMain() runs once, exactly like a normal vertex shader
+// Rect mode: Each instance is one rect and each rect is rendered as 6 vertices (two triangles)
+// All three input vertices of the rect are fetched via per-instance attributes (three copies of every attribute)
+// latteMain() runs for each of the three vertices and the 4th vertex is generated the same way as the geometry shader based emulation does it
+// The host draw call encodes the Latte base vertex in gl_VertexIndex: gl_VertexIndex = baseVertex * 8 + cornerIndex
+static void LatteDecompiler_emitRectVSMain(LatteDecompilerShaderContext* shaderContext)
+{
+	StringBuf* src = shaderContext->shaderSource;
+	std::vector<uint32> attributeSemanticIds;
+	for (uint32 i = 0; i < LATTE_NUM_MAX_ATTRIBUTE_LOCATIONS; i++)
+	{
+		if (shaderContext->analyzer.inputAttributSemanticMask[i])
+			attributeSemanticIds.emplace_back(i);
+	}
+	const auto& passSemanticIds = shaderContext->rectVSPassParameterSemanticIds;
+
+	src->add("vec4 rectSelect(vec4 v0, vec4 v1, vec4 v2, int idx, vec3 w)" _CRLF);
+	src->add("{" _CRLF);
+	src->add("if (idx == 0) return v0;" _CRLF);
+	src->add("if (idx == 1) return v1;" _CRLF);
+	src->add("if (idx == 2) return v2;" _CRLF);
+	src->add("return v0 * w.x + v1 * w.y + v2 * w.z;" _CRLF);
+	src->add("}" _CRLF);
+
+	src->add("void main()" _CRLF);
+	src->add("{" _CRLF);
+	// regular mode
+	src->add("if (!latteRectMode)" _CRLF);
+	src->add("{" _CRLF);
+	src->add("latteVertexId = gl_VertexIndex;" _CRLF);
+	src->add("latteInstanceId = gl_InstanceIndex;" _CRLF);
+	for (uint32 semanticId : attributeSemanticIds)
+		src->addFmt("attrDataSem{0} = attrDataSemIn{0}_0;" _CRLF, semanticId);
+	src->add("latteMain();" _CRLF);
+	src->add("return;" _CRLF);
+	src->add("}" _CRLF);
+	// rect mode
+	src->add("int rectCorner = gl_VertexIndex & 7;" _CRLF);
+	src->add("int rectBaseVertex = gl_VertexIndex >> 3;" _CRLF);
+	src->add("latteInstanceId = 0;" _CRLF);
+	for (sint32 k = 0; k < 3; k++)
+	{
+		src->addFmt("latteVertexId = rectBaseVertex + gl_InstanceIndex * 3 + {};" _CRLF, k);
+		for (uint32 semanticId : attributeSemanticIds)
+			src->addFmt("attrDataSem{0} = attrDataSemIn{0}_{1};" _CRLF, semanticId, k);
+		src->add("latteMain();" _CRLF);
+		src->addFmt("vec4 rectPos{} = gl_Position;" _CRLF, k);
+		for (uint32 semanticId : passSemanticIds)
+			src->addFmt("vec4 rectSem{0}_{1} = passParameterSem{0};" _CRLF, semanticId, k);
+	}
+	// determine which edge is the diagonal (same logic as rectsEmulationGS_generate)
+	src->add("float dist0_1 = length(rectPos1.xy - rectPos0.xy);" _CRLF);
+	src->add("float dist0_2 = length(rectPos2.xy - rectPos0.xy);" _CRLF);
+	src->add("float dist1_2 = length(rectPos2.xy - rectPos1.xy);" _CRLF);
+	// the rect is drawn as triangle strip q0 q1 q2 q3, expanded to the triangle list (q0 q1 q2) (q1 q3 q2)
+	src->add("const int cornerToStrip[6] = int[6](0, 1, 2, 1, 3, 2);" _CRLF);
+	src->add("int stripIndex = cornerToStrip[min(rectCorner, 5)];" _CRLF);
+	// source vertex for each strip vertex, 3 means generated 4th vertex
+	src->add("const int stripCaseA[4] = int[4](2, 1, 0, 3);" _CRLF);
+	src->add("const int stripCaseB[4] = int[4](1, 2, 0, 3);" _CRLF);
+	src->add("const int stripCaseC[4] = int[4](0, 1, 2, 3);" _CRLF);
+	src->add("int srcIdx;" _CRLF);
+	src->add("vec3 w;" _CRLF);
+	src->add("if (dist0_1 > dist0_2 && dist0_1 > dist1_2)" _CRLF);
+	src->add("{" _CRLF);
+	src->add("srcIdx = stripCaseA[stripIndex];" _CRLF); // p0 to p1 is diagonal
+	src->add("w = vec3(1.0, 1.0, -1.0);" _CRLF);
+	src->add("}" _CRLF);
+	src->add("else if (dist0_2 > dist0_1 && dist0_2 > dist1_2)" _CRLF);
+	src->add("{" _CRLF);
+	src->add("srcIdx = stripCaseB[stripIndex];" _CRLF); // p0 to p2 is diagonal
+	src->add("w = vec3(1.0, -1.0, 1.0);" _CRLF);
+	src->add("}" _CRLF);
+	src->add("else" _CRLF);
+	src->add("{" _CRLF);
+	src->add("srcIdx = stripCaseC[stripIndex];" _CRLF); // p1 to p2 is diagonal
+	src->add("w = vec3(-1.0, 1.0, 1.0);" _CRLF);
+	src->add("}" _CRLF);
+	src->add("gl_Position = rectSelect(rectPos0, rectPos1, rectPos2, srcIdx, w);" _CRLF);
+	for (uint32 semanticId : passSemanticIds)
+		src->addFmt("passParameterSem{0} = rectSelect(rectSem{0}_0, rectSem{0}_1, rectSem{0}_2, srcIdx, w);" _CRLF, semanticId);
+	src->add("}" _CRLF);
+}
+
 void LatteDecompiler_emitGLSLShader(LatteDecompilerShaderContext* shaderContext, LatteDecompilerShader* shader)
 {
 	StringBuf* src = new StringBuf(1024*1024*12); // reserve 12MB for generated source (we resize-to-fit at the end)
 	shaderContext->shaderSource = src;
+	// determine if RECTS emulation code should be generated for this vertex shader
+	if (shaderContext->options->emitRectVSVariant && shader->shaderType == LatteConst::ShaderType::Vertex &&
+		!shaderContext->options->usesGeometryShader && !shaderContext->analyzer.hasStreamoutEnable && !shaderContext->analyzer.hasStreamoutWrite)
+	{
+		uint32 attributeLocationCount = (uint32)shaderContext->analyzer.inputAttributSemanticMask.count();
+		if (attributeLocationCount * 3 <= shaderContext->options->maxVertexInputAttributes)
+		{
+			shaderContext->emitRectVSVariant = true;
+			shaderContext->rectVSAttributeLocationCount = attributeLocationCount;
+			shader->hasRectVSVariant = true;
+			shader->rectVSAttributeLocationCount = (uint8)attributeLocationCount;
+		}
+	}
 	// GLSL shader header
 	src->add("#version 430" _CRLF); // 430 is required for shader storage (Vulkan alternative TF path)
 	src->add("#extension GL_ARB_texture_gather : enable" _CRLF);
@@ -3963,7 +4062,10 @@ void LatteDecompiler_emitGLSLShader(LatteDecompilerShaderContext* shaderContext,
 	// helper functions
 	LatteDecompiler_emitGLSLHelperFunctions(shaderContext, src);
 	// start of main
-	src->add("void main()" _CRLF);
+	if (shaderContext->emitRectVSVariant)
+		src->add("void latteMain()" _CRLF); // the real main is emitted at the end by LatteDecompiler_emitRectVSMain
+	else
+		src->add("void main()" _CRLF);
 	src->add("{" _CRLF);
 
 	if (shaderContext->options->usesGeometryShader == false && shaderContext->shaderType == LatteConst::ShaderType::Vertex)
@@ -4212,6 +4314,8 @@ void LatteDecompiler_emitGLSLShader(LatteDecompilerShaderContext* shaderContext,
 	}
 	// end of shader main
 	src->add("}" _CRLF);
+	if (shaderContext->emitRectVSVariant)
+		LatteDecompiler_emitRectVSMain(shaderContext);
 	src->shrink_to_fit();
 	shader->strBuf_shaderSource = src;
 }

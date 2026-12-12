@@ -121,6 +121,7 @@ public:
 
 	// primitive rects emulation
 	RendererShaderVk* rectEmulationGS = nullptr;
+	bool rectEmulationVS{ false }; // rects are expanded in the vertex shader, requires special vertex buffer bindings and draw parameters (see draw_executeRectsInVertexShader)
 
 	// hack - accurate barrier needed for this pipeline
 	bool neverSkipAccurateBarrier{false};
@@ -488,12 +489,15 @@ private:
 		struct  
 		{
 			bool useTFEmulationViaSSBO = true; // emulate transform feedback via shader writes to a storage buffer
+			bool useRectEmulationInVS = false; // no geometry shader and no VK_NV_fill_rectangle, RECTS are expanded in the vertex shader instead
 		}mode;
 
 		struct  
 		{
 			uint32 minUniformBufferOffsetAlignment = 256;
 			uint32 nonCoherentAtomSize = 256;
+			uint32 maxVertexInputAttributes = 16;
+			uint32 maxVertexInputBindings = 16;
 		}limits;
 
 		bool debugMarkersSupported{ false }; // frame debugger is attached
@@ -550,6 +554,7 @@ private:
 	void draw_endSequence() override;
 
 	void draw_updateVertexBuffersDirectAccess();
+	bool draw_executeRectsInVertexShader(PipelineInfo* pipelineInfo, uint32 baseVertex, uint32 instanceCount, uint32 count, Renderer::INDEX_TYPE hostIndexType);
 	void draw_updateUniformBuffersDirectAccess(LatteDecompilerShader* shader, const uint32 uniformBufferRegOffset, LatteConst::ShaderType shaderType);
 
 	void draw_prepareDynamicOffsetsForDescriptorSet(uint32 shaderStageIndex, uint32* dynamicOffsets, sint32& numDynOffsets, const PipelineInfo* pipeline_info);
@@ -951,6 +956,10 @@ public:
 	bool GetDisableMultithreadedCompilation() const { return m_featureControl.disableMultithreadedCompilation; }
 	bool UseTFViaSSBO() const { return m_featureControl.mode.useTFEmulationViaSSBO; }
 	bool HasSPRIVRoundingModeRTE32() const { return m_featureControl.shaderFloatControls.shaderRoundingModeRTEFloat32; }
+	bool UseRectEmulationInVertexShader() const { return m_featureControl.mode.useRectEmulationInVS; }
+	uint32 GetMaxVertexInputAttributes() const { return m_featureControl.limits.maxVertexInputAttributes; }
+	uint32 GetMaxVertexInputBindings() const { return m_featureControl.limits.maxVertexInputBindings; }
+	bool SupportsGeometryShader() const { return m_featureControl.deviceFeatures.geometry_shader; }
 	bool IsDebugUtilsEnabled() const { return m_featureControl.debugMarkersSupported && m_featureControl.instanceExtensions.debug_utils; }
 
 private:
