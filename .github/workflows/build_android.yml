@@ -76,6 +76,8 @@ jobs:
           ANDROID_STORE_FILE_BASE64: ${{ secrets.ANDROID_STORE_FILE_BASE64 }}
           ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          # increases with every build so that each APK installs as an update
+          VERSION_CODE: ${{ github.run_number }}
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
           cd ./src/android

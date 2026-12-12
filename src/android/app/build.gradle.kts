@@ -52,6 +52,16 @@ android {
     }
     val keystoreFilePath: String? = System.getenv("ANDROID_KEYSTORE_FILE")
     signingConfigs {
+        // Fixed key for test builds without release signing secrets (CI builds of forks).
+        // The default debug key is generated per machine, so every CI build would have a different
+        // signature and Android would refuse to update the installed app. This key is public and only
+        // meant for test builds.
+        create("ciTestSigningConfig") {
+            storeFile = file("ci-test.keystore")
+            storePassword = "cemu-ci-test"
+            keyAlias = "cemu-ci"
+            keyPassword = "cemu-ci-test"
+        }
         if (keystoreFilePath != null) {
             create("releaseSigningConfig") {
                 storeFile = file(keystoreFilePath)
@@ -80,12 +90,12 @@ android {
                 "proguard-rules.pro"
             )
             // Always build the native library optimized. Without a release keystore
-            // (e.g. forks without signing secrets) the APK is signed with the debug key
-            // so that it is still installable, but the emulator core stays a Release build.
+            // (e.g. forks without signing secrets) the APK is signed with the fixed test key
+            // so that each new build installs as an update, and the emulator core stays a Release build.
             signingConfig = if (keystoreFilePath != null)
                 signingConfigs.getByName("releaseSigningConfig")
             else
-                signingConfigs.getByName("debug")
+                signingConfigs.getByName("ciTestSigningConfig")
             externalNativeBuild {
                 cmake {
                     arguments.add("-DCMAKE_BUILD_TYPE=Release")
