@@ -35,6 +35,11 @@ void SwapchainInfoVk::Create()
 
 	// use at least two swapchain images. fewer than that causes problems on some drivers
 	uint32_t image_count = std::max(2u, details.capabilities.minImageCount);
+#if __ANDROID__
+	// with only the minimum number of images, acquiring the next image waits until the compositor releases the previous one
+	// which can take several display refreshes (e.g. when the compositor has to rotate the image). Use one more image
+	image_count = std::max(3u, details.capabilities.minImageCount + 1);
+#endif
 	if(details.capabilities.maxImageCount > 0)
 		image_count = std::min(image_count, details.capabilities.maxImageCount);
 	if(image_count < 2)
@@ -52,6 +57,10 @@ void SwapchainInfoVk::Create()
 	if (result != VK_SUCCESS)
 		UnrecoverableError("Error attempting to retrieve the count of swapchain images");
 
+
+	cemuLog_log(LogType::Force, "Vulkan: swapchain {}x{}, {} images (min {} max {}), present mode {}, current transform 0x{:x}, supported transforms 0x{:x}",
+		m_actualExtent.width, m_actualExtent.height, image_count, details.capabilities.minImageCount, details.capabilities.maxImageCount,
+		(sint32)create_info.presentMode, (uint32)details.capabilities.currentTransform, (uint32)details.capabilities.supportedTransforms);
 
 	m_swapchainImages.resize(image_count);
 	result = vkGetSwapchainImagesKHR(m_logicalDevice, m_swapchain, &image_count, m_swapchainImages.data());
@@ -212,7 +221,7 @@ void SwapchainInfoVk::WaitAvailableFence()
 		uint64 waitStart = LattePerfStatAccumulator::now();
 		vkWaitForFences(m_logicalDevice, 1, &m_awaitableFence, VK_TRUE, UINT64_MAX);
 		performanceMonitor.load.gpuThreadWaitHostGPU.addSince(waitStart);
-		performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(waitStart);
+		performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Acquire].addSince(waitStart);
 	}
 	m_awaitableFence = VK_NULL_HANDLE;
 }
@@ -237,7 +246,7 @@ bool SwapchainInfoVk::AcquireImage()
 	uint64 acquireStart = LattePerfStatAccumulator::now();
 	VkResult result = vkAcquireNextImageKHR(m_logicalDevice, m_swapchain, 1'000'000'000, acquireSemaphore, m_imageAvailableFence, &swapchainImageIndex);
 	performanceMonitor.load.gpuThreadWaitHostGPU.addSince(acquireStart);
-	performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Present].addSince(acquireStart);
+	performanceMonitor.load.gpuWaitByReason[(size_t)LatteGPUWaitReason::Acquire].addSince(acquireStart);
 	if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
 		m_shouldRecreate = true;
 	if (result == VK_TIMEOUT)
@@ -371,7 +380,12 @@ VkPresentModeKHR SwapchainInfoVk::ChoosePresentMode(const std::vector<VkPresentM
 	{
 		if (std::find(modes.cbegin(), modes.cend(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.cend())
 			return VK_PRESENT_MODE_IMMEDIATE_KHR;
-
+		// Android does not offer immediate mode. Mailbox does not block either, so it is the closest match for vsync off
+		if (std::find(modes.cbegin(), modes.cend(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.cend())
+		{
+			cemuLog_log(LogType::Force, "Vulkan: Can't find immediate present mode, using mailbox");
+			return VK_PRESENT_MODE_MAILBOX_KHR;
+		}
 		cemuLog_log(LogType::Force, "Vulkan: Can't find immediate present mode");
 	}
 	else if (vsyncState == VSync::SYNC_AND_LIMIT)

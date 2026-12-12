@@ -95,7 +95,8 @@ enum class LatteGPUWaitReason
 	OcclusionQuery, // game waits for occlusion query results
 	TextureReadback, // texture data is read back to emulated memory
 	BufferFull, // ring buffers or command buffers are full
-	Present, // swapchain acquire and present
+	Acquire, // waiting for the next swapchain image (compositor still uses it)
+	Present, // queueing the image for presentation
 	Count
 };
 

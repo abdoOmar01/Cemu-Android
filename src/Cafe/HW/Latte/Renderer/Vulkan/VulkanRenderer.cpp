@@ -3003,6 +3003,12 @@ bool VulkanRenderer::AcquireNextSwapchainImage(bool mainWindow)
 
 void VulkanRenderer::RecreateSwapchain(bool mainWindow, bool skipCreate)
 {
+	static uint32 s_recreateLogCount = 0;
+	if (s_recreateLogCount < 20)
+	{
+		s_recreateLogCount++;
+		cemuLog_log(LogType::Force, "Vulkan: recreating {} swapchain{}", mainWindow ? "main" : "pad", skipCreate ? " (destroy only)" : "");
+	}
 	SubmitCommandBuffer();
 	WaitDeviceIdle();
 	auto& chainInfo = GetChainInfo(mainWindow);
@@ -4182,7 +4188,8 @@ void VulkanRenderer::AppendOverlayDebugInfo()
 		const auto& waits = performanceMonitor.stats.gpuWaitByReason;
 		ImGui::Text("GPU wait: frame %.0f%% query %.0f%%", waits[(size_t)LatteGPUWaitReason::PreviousFrame], waits[(size_t)LatteGPUWaitReason::OcclusionQuery]);
 		ImGui::Text("  readback %.0f%% full %.0f%%", waits[(size_t)LatteGPUWaitReason::TextureReadback], waits[(size_t)LatteGPUWaitReason::BufferFull]);
-		ImGui::Text("  present %.0f%% other %.0f%%", waits[(size_t)LatteGPUWaitReason::Present], waits[(size_t)LatteGPUWaitReason::Other]);
+		ImGui::Text("  acquire %.0f%% present %.0f%%", waits[(size_t)LatteGPUWaitReason::Acquire], waits[(size_t)LatteGPUWaitReason::Present]);
+		ImGui::Text("  other %.0f%%", waits[(size_t)LatteGPUWaitReason::Other]);
 	}
 	ImGui::Text("--- Cache debug info ---");
 
