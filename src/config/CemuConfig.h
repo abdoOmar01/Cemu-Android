@@ -447,6 +447,7 @@ struct CemuConfig
 	ConfigValue<bool> async_compile{ true };
 
 	ConfigValue<bool> vk_accurate_barriers{ true };
+	ConfigValue<bool> vk_direct_buffer_uploads{ true }; // write buffer cache uploads directly into memory on unified memory GPUs
 
 	struct
 	{

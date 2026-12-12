@@ -62,6 +62,12 @@ object NativeSettings {
     external fun setAccurateBarriers(value: Boolean)
 
     @JvmStatic
+    external fun getDirectBufferUploads(): Boolean
+
+    @JvmStatic
+    external fun setDirectBufferUploads(value: Boolean)
+
+    @JvmStatic
     external fun getAudioDeviceEnabled(tv: Boolean): Boolean
 
     @JvmStatic

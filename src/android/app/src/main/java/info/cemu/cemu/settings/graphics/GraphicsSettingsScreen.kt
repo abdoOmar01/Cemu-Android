@@ -59,6 +59,12 @@ fun GraphicsSettingsScreen(navigateBack: () -> Unit, goToCustomDriversSettings: 
             initialCheckedState = NativeSettings::getAccurateBarriers,
             onCheckedChanged = NativeSettings::setAccurateBarriers,
         )
+        Toggle(
+            label = stringResource(R.string.direct_buffer_uploads),
+            description = stringResource(R.string.direct_buffer_uploads_description),
+            initialCheckedState = NativeSettings::getDirectBufferUploads,
+            onCheckedChanged = NativeSettings::setDirectBufferUploads,
+        )
         SingleSelection(
             label = stringResource(R.string.fullscreen_scaling),
             initialChoice = NativeSettings::getFullscreenScaling,

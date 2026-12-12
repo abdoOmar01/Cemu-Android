@@ -636,6 +636,26 @@ private:
 	// buffer cache (attributes, uniforms and streamout)
 	VkBuffer m_bufferCache = VK_NULL_HANDLE;
 	VkDeviceMemory m_bufferCacheMemory = VK_NULL_HANDLE;
+	// direct buffer cache uploads on unified memory GPUs (e.g. Mali)
+	// the buffer cache is host visible and uploads are written directly into it when no in-flight command buffer accesses the range
+	// this avoids a render pass break + staging copy per upload, which is costly on tile-based GPUs
+	static constexpr uint32 BUFFER_CACHE_TRACK_PAGE_SHIFT = 14; // 16KiB granularity
+	bool m_bufferCacheDirectUpload{ false };
+	uint8* m_bufferCacheMappedPtr{ nullptr };
+	uint32 m_bufferCacheSize{ 0 };
+	std::vector<uint64> m_bufferCachePageUsage; // (id + 1) of the last command buffer which accessed the page, 0 = never
+	void bufferCache_trackAccess(uint32 offset, uint32 size)
+	{
+		if (!m_bufferCacheDirectUpload || size == 0)
+			return;
+		const uint64 stamp = GetCurrentCommandBufferId() + 1;
+		uint32 pageFirst = offset >> BUFFER_CACHE_TRACK_PAGE_SHIFT;
+		uint32 pageLast = std::min<uint32>((uint32)((offset + (uint64)size - 1) >> BUFFER_CACHE_TRACK_PAGE_SHIFT), (uint32)m_bufferCachePageUsage.size() - 1);
+		for (uint32 p = pageFirst; p <= pageLast; p++)
+			m_bufferCachePageUsage[p] = stamp;
+	}
+	bool bufferCache_isRangeInUseByGPU(uint32 offset, uint32 size) const;
+	bool IsUnifiedMemoryArchitecture() const;
 
 	// texture readback
 	VkBuffer m_textureReadbackBuffer = VK_NULL_HANDLE;

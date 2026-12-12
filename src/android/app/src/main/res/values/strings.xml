@@ -78,6 +78,8 @@
     <string name="vsync">VSync</string>
     <string name="accurate_barriers">Accurate barriers</string>
     <string name="accurate_barriers_description">Disabling the accurate barriers option will lead to flickering graphics but may improve performance. It is highly recommended to leave it turned on</string>
+    <string name="direct_buffer_uploads">Direct buffer uploads</string>
+    <string name="direct_buffer_uploads_description">On GPUs with unified memory (Mali, Adreno), write vertex and uniform data directly into GPU memory instead of copying it. Reduces render pass breaks. Turn off if you see graphical glitches. Takes effect on next game launch</string>
     <string name="tv_audio">TV</string>
     <string name="tv_audio_description">Enable audio output for the Wii U TV</string>
     <string name="gamepad_audio">Gamepad</string>

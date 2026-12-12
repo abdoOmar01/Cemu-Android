@@ -210,6 +210,12 @@ void VulkanRenderer::DetermineVendor()
 	case 0x106B:
 		m_vendor = GfxVendor::Apple;
 		break;
+	case 0x13B5:
+		m_vendor = GfxVendor::ARM;
+		break;
+	case 0x5143:
+		m_vendor = GfxVendor::Qualcomm;
+		break;
 	}
 
 	VkDriverId driverId = driverProperties.driverID;
@@ -3802,6 +3808,7 @@ void VulkanRenderer::streamout_rendererFinishDrawcall()
 void VulkanRenderer::buffer_bindVertexBuffer(uint32 bufferIndex, uint32 offset, uint32 size)
 {
 	cemu_assert_debug(!m_useHostMemoryForCache);
+	bufferCache_trackAccess(offset, size);
 	if (m_state.currentVertexBinding[bufferIndex].offset == offset)
 		return;
 	cemu_assert_debug(bufferIndex < LATTE_MAX_VERTEX_BUFFERS);
@@ -3845,6 +3852,7 @@ void VulkanRenderer::buffer_bindUniformBuffer(LatteConst::ShaderType shaderType,
 {
 	cemu_assert_debug(!m_useHostMemoryForCache);
 	cemu_assert_debug(bufferIndex < 16);
+	bufferCache_trackAccess(offset, size);
 	switch (shaderType)
 	{
 	case LatteConst::ShaderType::Vertex:
@@ -3877,11 +3885,92 @@ void VulkanRenderer::bufferCache_init(const sint32 bufferSize)
 		}
 	}
 	if(!m_useHostMemoryForCache)
-		memoryManager->CreateBuffer(bufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, m_bufferCache, m_bufferCacheMemory);
+	{
+		const VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		m_bufferCacheDirectUpload = false;
+		if (GetConfig().vk_direct_buffer_uploads && IsUnifiedMemoryArchitecture())
+		{
+			// on UMA devices device local memory is also host visible. Map the cache and upload directly when possible
+			if (memoryManager->CreateBuffer(bufferSize, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, m_bufferCache, m_bufferCacheMemory))
+			{
+				void* mappedPtr = nullptr;
+				if (vkMapMemory(m_logicalDevice, m_bufferCacheMemory, 0, VK_WHOLE_SIZE, 0, &mappedPtr) == VK_SUCCESS && mappedPtr)
+				{
+					m_bufferCacheMappedPtr = (uint8*)mappedPtr;
+					m_bufferCacheSize = (uint32)bufferSize;
+					m_bufferCachePageUsage.assign(((size_t)bufferSize + (1u << BUFFER_CACHE_TRACK_PAGE_SHIFT) - 1) >> BUFFER_CACHE_TRACK_PAGE_SHIFT, 0);
+					m_bufferCacheDirectUpload = true;
+					cemuLog_log(LogType::Force, "Vulkan: Unified memory detected, using direct buffer cache uploads");
+				}
+				else
+				{
+					memoryManager->DeleteBuffer(m_bufferCache, m_bufferCacheMemory);
+					m_bufferCache = VK_NULL_HANDLE;
+					m_bufferCacheMemory = VK_NULL_HANDLE;
+				}
+			}
+		}
+		if (!m_bufferCacheDirectUpload)
+			memoryManager->CreateBuffer(bufferSize, usage, 0, m_bufferCache, m_bufferCacheMemory);
+	}
+}
+
+// returns true if any command buffer which was recorded or submitted but has not finished yet may access the range
+bool VulkanRenderer::bufferCache_isRangeInUseByGPU(uint32 offset, uint32 size) const
+{
+	uint32 pageFirst = offset >> BUFFER_CACHE_TRACK_PAGE_SHIFT;
+	uint32 pageLast = (uint32)((offset + (uint64)size - 1) >> BUFFER_CACHE_TRACK_PAGE_SHIFT);
+	if (pageLast >= m_bufferCachePageUsage.size())
+		return true;
+	for (uint32 p = pageFirst; p <= pageLast; p++)
+	{
+		uint64 stamp = m_bufferCachePageUsage[p];
+		if (stamp != 0 && !HasCommandBufferFinished(stamp - 1))
+			return true;
+	}
+	return false;
+}
+
+bool VulkanRenderer::IsUnifiedMemoryArchitecture() const
+{
+	if (m_vendor == GfxVendor::ARM)
+		return true;
+	// UMA if every device local heap is reachable through a host visible memory type
+	VkPhysicalDeviceMemoryProperties memProperties;
+	vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &memProperties);
+	bool hasDeviceLocalHeap = false;
+	for (uint32 heapIndex = 0; heapIndex < memProperties.memoryHeapCount; heapIndex++)
+	{
+		if ((memProperties.memoryHeaps[heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0)
+			continue;
+		hasDeviceLocalHeap = true;
+		bool isHostVisible = false;
+		for (uint32 typeIndex = 0; typeIndex < memProperties.memoryTypeCount; typeIndex++)
+		{
+			const auto& memType = memProperties.memoryTypes[typeIndex];
+			if (memType.heapIndex == heapIndex && (memType.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (memType.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+				isHostVisible = true;
+		}
+		if (!isHostVisible)
+			return false;
+	}
+	return hasDeviceLocalHeap;
 }
 
 void VulkanRenderer::bufferCache_upload(uint8* buffer, sint32 size, uint32 bufferOffset)
 {
+	if (size <= 0)
+		return;
+	if (m_bufferCacheDirectUpload && !bufferCache_isRangeInUseByGPU(bufferOffset, (uint32)size))
+	{
+		// no pending GPU access to this range, write directly into the (coherent) buffer memory
+		// host writes become visible to the device with the next vkQueueSubmit
+		memcpy(m_bufferCacheMappedPtr + bufferOffset, buffer, size);
+		performanceMonitor.vk.numDirectBufferUploads.increment();
+		return;
+	}
+	bufferCache_trackAccess(bufferOffset, (uint32)size);
+
 	draw_endRenderPass();
 
 	VKRSynchronizedRingAllocator& vkMemAllocator = memoryManager->getStagingAllocator();
@@ -3915,6 +4004,9 @@ void VulkanRenderer::bufferCache_copy(uint32 srcOffset, uint32 dstOffset, uint32
 	bool isOverlapping = (srcOffset + size) > dstOffset && (srcOffset) < (dstOffset + size);
 	cemu_assert_debug(!isOverlapping);
 
+	bufferCache_trackAccess(srcOffset, size);
+	bufferCache_trackAccess(dstOffset, size);
+
 	VkBufferCopy bufferCopy{};
 	bufferCopy.srcOffset = srcOffset;
 	bufferCopy.dstOffset = dstOffset;
@@ -3936,7 +4028,10 @@ void VulkanRenderer::bufferCache_copyStreamoutToMainBuffer(uint32 srcOffset, uin
 		dstOffset -= m_importedMemBaseAddress;
 	}
 	else
+	{
 		dstBuffer = m_bufferCache;
+		bufferCache_trackAccess(dstOffset, size);
+	}
 
 	barrier_bufferRange<BUFFER_SHADER_WRITE, TRANSFER_READ,
 		ANY_TRANSFER | BUFFER_SHADER_READ, TRANSFER_WRITE>(
@@ -3973,6 +4068,7 @@ void VulkanRenderer::AppendOverlayDebugInfo()
 
 
 	ImGui::Text("BeginRP/f      %u", performanceMonitor.vk.numBeginRenderpassPerFrame.get());
+	ImGui::Text("DirectUpl/f    %u", performanceMonitor.vk.numDirectBufferUploads.get());
 	ImGui::Text("Barriers/f     %u", performanceMonitor.vk.numDrawBarriersPerFrame.get());
 	ImGui::Text("--- Cache debug info ---");
 

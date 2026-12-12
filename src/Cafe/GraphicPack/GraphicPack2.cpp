@@ -297,6 +297,10 @@ GraphicPack2::GraphicPack2(fs::path rulesPath, IniParser& rules)
 			m_gfx_vendor = GfxVendor::Nvidia;
 		else if (boost::iequals(*option_vendorFilter, "apple"))
 			m_gfx_vendor = GfxVendor::Apple;
+		else if (boost::iequals(*option_vendorFilter, "arm") || boost::iequals(*option_vendorFilter, "mali"))
+			m_gfx_vendor = GfxVendor::ARM;
+		else if (boost::iequals(*option_vendorFilter, "qualcomm") || boost::iequals(*option_vendorFilter, "adreno"))
+			m_gfx_vendor = GfxVendor::Qualcomm;
 		else
 			cemuLog_log(LogType::Force, "Unknown value '{}' for vendorFilter", *option_vendorFilter);
 	}

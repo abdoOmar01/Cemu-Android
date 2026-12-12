@@ -131,6 +131,7 @@ typedef struct
 		// per frame
 		LattePerfStatCounter numDrawBarriersPerFrame;
 		LattePerfStatCounter numBeginRenderpassPerFrame;
+		LattePerfStatCounter numDirectBufferUploads; // buffer cache uploads written directly into unified memory
 	}vk;
 
 	// calculated stats (per frame)
