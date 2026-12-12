@@ -27,8 +27,28 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
-          submodules: "recursive"
+          submodules: false
           fetch-depth: 0
+
+      # submodules are fetched one by one so a single unavailable pinned commit
+      # (e.g. from a deleted fork) falls back to the upstream default branch instead of failing the build
+      - name: Fetch submodules
+        run: |
+          git submodule sync --recursive
+          for path in $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+            if ! git ls-files --stage -- "$path" | grep -q '^160000'; then
+              echo "Skipping $path (not a registered submodule)"
+              continue
+            fi
+            if git submodule update --init --recursive -- "$path"; then
+              continue
+            fi
+            url=$(git config -f .gitmodules --get "submodule.$path.url")
+            echo "::warning::Pinned commit of $path is not available from $url, using the default branch"
+            rm -rf "$path" ".git/modules/$path"
+            git clone --recursive --depth 1 "$url" "$path"
+          done
+          git submodule status --recursive
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
