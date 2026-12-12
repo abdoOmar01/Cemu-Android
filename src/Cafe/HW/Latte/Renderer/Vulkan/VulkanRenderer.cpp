@@ -508,6 +508,12 @@ VulkanRenderer::VulkanRenderer()
 	{
 		m_featureControl.mode.useTFEmulationViaSSBO = deviceFeatures.vertexPipelineStoresAndAtomics = m_featureControl.deviceFeatures.vertex_pipeline_stores_and_atomics;
 	}
+	if (m_featureControl.mode.useTFEmulationViaSSBO)
+		cemuLog_log(LogType::Force, "Vulkan: transform feedback (streamout) is emulated with storage buffer writes");
+	else if (m_featureControl.deviceExtensions.transform_feedback)
+		cemuLog_log(LogType::Force, "Vulkan: transform feedback (streamout) uses VK_EXT_transform_feedback");
+	else
+		cemuLog_log(LogType::Force, "Vulkan: transform feedback (streamout) is not supported by this GPU/driver (no VK_EXT_transform_feedback and no vertexPipelineStoresAndAtomics), effects that use it will be missing");
 
 	void* deviceExtensionFeatures = nullptr;
 
