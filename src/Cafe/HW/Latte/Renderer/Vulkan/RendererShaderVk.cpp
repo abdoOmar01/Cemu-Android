@@ -356,6 +356,29 @@ void RendererShaderVk::CompileInternal(bool isRenderThread)
 	if (!Shader.parse(&Resources, 100, false, messagesParseLink))
 	{
 		cemuLog_log(LogType::Force, fmt::format("GLSL parsing failed for {:016x}_{:016x}: \"{}\"", m_baseHash, m_auxHash, Shader.getInfoLog()));
+		{
+			// log the shader stage and the interface declarations (with line numbers of the preprocessed source the errors refer to)
+			// so that declaration conflicts can be diagnosed from a regular log
+			const char* stageName = m_type == ShaderType::kVertex ? "vertex" : (m_type == ShaderType::kFragment ? "pixel" : "geometry");
+			cemuLog_log(LogType::Force, "Shader stage: {}, interface declarations:", stageName);
+			std::string_view remaining(PreprocessedGLSL);
+			uint32 lineNumber = 1;
+			uint32 loggedLines = 0;
+			while (!remaining.empty() && loggedLines < 48)
+			{
+				size_t lineEnd = remaining.find('\n');
+				std::string_view line = remaining.substr(0, lineEnd);
+				if (line.find("location") != std::string_view::npos)
+				{
+					cemuLog_log(LogType::Force, "{:4}: {}", lineNumber, line);
+					loggedLines++;
+				}
+				if (lineEnd == std::string_view::npos)
+					break;
+				remaining.remove_prefix(lineEnd + 1);
+				lineNumber++;
+			}
+		}
 		cemuLog_logDebug(LogType::Force, "GLSL source:\n{}", m_glslCode);
 		cemu_assert_debug(false);
 		FinishCompilation();
