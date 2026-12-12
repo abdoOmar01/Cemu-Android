@@ -3,6 +3,8 @@
 #include "Cafe/HW/Latte/Renderer/Vulkan/LatteTextureVk.h"
 #include "Cafe/HW/Latte/Renderer/Vulkan/RendererShaderVk.h"
 #include "Cafe/HW/Latte/Renderer/Vulkan/VulkanPipelineCompiler.h"
+#include "util/helpers/HostThreadPerformance.h"
+#include "config/CemuConfig.h"
 
 #include "Cafe/HW/Latte/Core/LattePerformanceMonitor.h"
 #include "Cafe/HW/Latte/Core/LatteShader.h"
@@ -191,6 +193,8 @@ std::queue<PipelineCompiler*> g_compilePipelineRequests;
 void compilePipeline_thread(sint32 threadIndex)
 {
 	SetThreadName("compilePl");
+	if (GetConfig().cpu_fast_core_affinity)
+		HostThreadPerformance::MoveCurrentThreadOffFastCores();
 #ifdef _WIN32
 	// one thread runs at normal priority while the others run at lower priority
 	if(threadIndex != 0)

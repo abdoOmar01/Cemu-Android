@@ -4,6 +4,7 @@
 #include "config/ActiveSettings.h"
 #include "config/CemuConfig.h"
 #include "util/helpers/ConcurrentQueue.h"
+#include "util/helpers/HostThreadPerformance.h"
 #include "Cemu/FileCache/FileCache.h"
 
 #include <glslang/Public/ShaderLang.h>
@@ -157,6 +158,8 @@ public:
 	void CompilerThreadFunc()
 	{
 		SetThreadName("vkShaderComp");
+		if (GetConfig().cpu_fast_core_affinity)
+			HostThreadPerformance::MoveCurrentThreadOffFastCores();
 		while (m_threadsActive.load(std::memory_order::relaxed))
 		{
 			s_compilationQueueCount.decrementWithWait();

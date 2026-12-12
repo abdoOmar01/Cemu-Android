@@ -17,6 +17,11 @@ namespace HostThreadPerformance
 	// and adds it to the performance hint session (if usePerformanceHint is set and the OS supports it)
 	void SetupCurrentThread(HostThreadRole role, bool pinFastCores, bool usePerformanceHint);
 
+	// to be called from the thread itself
+	// on CPUs with cores of different speed, keep a background thread (e.g. shader compilation) off the fastest cores
+	// so that it does not compete with the emulation threads. Does nothing if there are fewer than two other cores
+	void MoveCurrentThreadOffFastCores();
+
 	// report how busy the most loaded critical thread was since the last report (0.0 - 1.0)
 	// the OS raises CPU clocks when the load is above the target and may lower them when it is below
 	void ReportLoad(float busyFraction);

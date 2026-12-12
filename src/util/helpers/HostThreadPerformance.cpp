@@ -105,6 +105,28 @@ namespace HostThreadPerformance
 		return s_fastCores;
 	}
 
+	static void PinCurrentThreadToOtherCores()
+	{
+		const FastCoreSet& fastCores = GetFastCoreSet();
+		if (!fastCores.valid)
+			return;
+		long numCores = sysconf(_SC_NPROCESSORS_CONF);
+		cpu_set_t otherCores;
+		CPU_ZERO(&otherCores);
+		sint32 count = 0;
+		for (long i = 0; i < numCores && i < CPU_SETSIZE; i++)
+		{
+			if (!CPU_ISSET(i, &fastCores.cpuSet))
+			{
+				CPU_SET(i, &otherCores);
+				count++;
+			}
+		}
+		if (count < 2)
+			return;
+		sched_setaffinity(0, sizeof(cpu_set_t), &otherCores);
+	}
+
 	static void PinCurrentThreadToFastCores(HostThreadRole role)
 	{
 		const FastCoreSet& fastCores = GetFastCoreSet();
@@ -235,6 +257,13 @@ namespace HostThreadPerformance
 #if __ANDROID__
 		if (usePerformanceHint)
 			PerformanceHint::Get().RegisterThread(role, (int32_t)syscall(SYS_gettid));
+#endif
+	}
+
+	void MoveCurrentThreadOffFastCores()
+	{
+#if BOOST_OS_LINUX
+		PinCurrentThreadToOtherCores();
 #endif
 	}
 

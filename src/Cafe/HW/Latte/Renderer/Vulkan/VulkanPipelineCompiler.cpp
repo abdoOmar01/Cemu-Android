@@ -1104,8 +1104,10 @@ bool PipelineCompiler::Compile(bool forceCompile, bool isRenderThread, bool show
 {
 	VulkanRenderer* vkRenderer = VulkanRenderer::GetInstance();
 
-	if (!vkRenderer->m_featureControl.deviceExtensions.pipeline_creation_cache_control)
-		forceCompile = true; // if VK_EXT_pipeline_creation_cache_control is not supported we always force synchronous compilation
+	// without VK_EXT_pipeline_creation_cache_control there is no way to try a creation from the pipeline cache without blocking
+	// report the pipeline as not ready, the caller then compiles it asynchronously on a worker thread
+	if (!forceCompile && !vkRenderer->m_featureControl.deviceExtensions.pipeline_creation_cache_control)
+		return false;
 
 	if (!forceCompile)
 	{
