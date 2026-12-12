@@ -78,8 +78,18 @@ int PPCTimer_initThread()
 
 void PPCTimer_init()
 {
+#if defined(__aarch64__)
+	// the ARM generic timer reports its exact frequency, no need for a slow (3 second) estimation
+	_rdtscFrequency = __rdtsc_frequency();
+	if (_rdtscFrequency == 0)
+	{
+		std::thread t(PPCTimer_initThread);
+		t.detach();
+	}
+#else
 	std::thread t(PPCTimer_initThread);
 	t.detach();
+#endif
 	_rdtscLastMeasure = __rdtsc();
 }
 

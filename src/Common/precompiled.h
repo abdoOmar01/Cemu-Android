@@ -366,7 +366,16 @@ inline uint64 __rdtsc()
 
 inline void _mm_mfence()
 {
+    // full memory barrier, equivalent of x86 mfence
+    asm volatile("dmb ish" ::: "memory");
+}
 
+// frequency of the generic timer read by __rdtsc() above
+inline uint64 __rdtsc_frequency()
+{
+    uint64 f;
+    asm volatile("mrs %0, cntfrq_el0" : "=r" (f));
+    return f;
 }
 
 inline unsigned char _addcarry_u64(unsigned char carry, unsigned long long a, unsigned long long b, unsigned long long *result)
