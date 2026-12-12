@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-binary-cache
+      # newer CMake releases refuse old cmake_minimum_required versions used by some vcpkg ports
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      VCPKG_KEEP_ENV_VARS: CMAKE_POLICY_VERSION_MINIMUM
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -81,6 +84,16 @@ jobs:
             export ANDROID_KEYSTORE_FILE=$(pwd)/store.jks
           fi
           ./gradlew assembleGithubRelease --stacktrace
+
+      - name: Print vcpkg logs on failure
+        if: failure()
+        run: |
+          cmake --version || true
+          for f in $(find dependencies/vcpkg/buildtrees -maxdepth 2 -name "*.log" -newer vcpkg.json 2>/dev/null | head -n 20); do
+            echo "::group::$f"
+            tail -n 80 "$f"
+            echo "::endgroup::"
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
