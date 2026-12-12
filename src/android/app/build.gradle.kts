@@ -73,20 +73,22 @@ android {
             applicationIdSuffix = ".debug"
         }
         create("githubRelease") {
-            if (keystoreFilePath != null) {
-                initWith(getByName("release"))
-                isMinifyEnabled = true
-                proguardFiles(
-                    getDefaultProguardFile("proguard-android-optimize.txt"),
-                    "proguard-rules.pro"
-                )
-                signingConfig = signingConfigs.getByName("releaseSigningConfig")
-            } else {
-                initWith(getByName("debug"))
-                externalNativeBuild {
-                    cmake {
-                        arguments.add("-DCMAKE_BUILD_TYPE=DEBUG")
-                    }
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            // Always build the native library optimized. Without a release keystore
+            // (e.g. forks without signing secrets) the APK is signed with the debug key
+            // so that it is still installable, but the emulator core stays a Release build.
+            signingConfig = if (keystoreFilePath != null)
+                signingConfigs.getByName("releaseSigningConfig")
+            else
+                signingConfigs.getByName("debug")
+            externalNativeBuild {
+                cmake {
+                    arguments.add("-DCMAKE_BUILD_TYPE=Release")
                 }
             }
         }

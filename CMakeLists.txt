@@ -83,6 +83,19 @@ if(NOT ANDROID)
 	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
 endif()
 
+if(ANDROID)
+	option(ANDROID_ENABLE_THINLTO "Use ThinLTO for optimized Android builds" ON)
+	if(ANDROID_ENABLE_THINLTO)
+		add_compile_options($<$<CONFIG:Release,RelWithDebInfo>:-flto=thin>)
+		add_link_options($<$<CONFIG:Release,RelWithDebInfo>:-flto=thin>)
+	endif()
+	if(CMAKE_SYSTEM_PROCESSOR MATCHES "(aarch64)|(AARCH64)")
+		# every arm64 device that meets minSdk 31 has at least ARMv8.2 cores (Cortex-A55/A75 or newer)
+		# this enables LSE atomics for spinlocks/atomics and FP16/dot-product instructions for the compiler
+		add_compile_options(-march=armv8.2-a)
+	endif()
+endif()
+
 if (MSVC)
 	set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT CemuBin)
 	# floating point model: precise, fiber safe optimizations
