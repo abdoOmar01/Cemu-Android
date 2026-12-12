@@ -356,6 +356,8 @@ void RendererShaderVk::CompileInternal(bool isRenderThread)
 	if (!Shader.parse(&Resources, 100, false, messagesParseLink))
 	{
 		cemuLog_log(LogType::Force, fmt::format("GLSL parsing failed for {:016x}_{:016x}: \"{}\"", m_baseHash, m_auxHash, Shader.getInfoLog()));
+		static std::atomic_uint32_t s_numLoggedDeclarations{0};
+		if (s_numLoggedDeclarations.fetch_add(1) == 0) // only for the first failing shader, to keep the log short
 		{
 			// log the shader stage and the interface declarations (with line numbers of the preprocessed source the errors refer to)
 			// so that declaration conflicts can be diagnosed from a regular log
