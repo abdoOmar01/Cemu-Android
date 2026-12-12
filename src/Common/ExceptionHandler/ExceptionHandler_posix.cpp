@@ -15,6 +15,27 @@
 
 #if __ANDROID__
 #include <boost/stacktrace.hpp>
+#include <dlfcn.h>
+#include <ucontext.h>
+
+// print an address together with the module it belongs to and the offset inside it
+// the offset can be resolved to a function with the unstripped library (addr2line / llvm-symbolizer)
+static void CrashLog_WriteCodeAddress(std::string_view label, uintptr_t address)
+{
+	Dl_info info{};
+	if (address != 0 && dladdr((void*)address, &info) != 0 && info.dli_fbase)
+	{
+		const char* moduleName = info.dli_fname ? info.dli_fname : "?";
+		if (const char* slash = strrchr(moduleName, '/'))
+			moduleName = slash + 1;
+		std::string symbol;
+		if (info.dli_sname && info.dli_saddr)
+			symbol = fmt::format(" {}+0x{:x}", boost::core::demangle(info.dli_sname), address - (uintptr_t)info.dli_saddr);
+		CrashLog_WriteLine(fmt::format("{} 0x{:016x} {}+0x{:x}{}", label, address, moduleName, address - (uintptr_t)info.dli_fbase, symbol));
+	}
+	else
+		CrashLog_WriteLine(fmt::format("{} 0x{:016x} (not in a loaded library, e.g. recompiled PPC code)", label, address));
+}
 #endif  // __ANDROID__
 
 #if BOOST_OS_LINUX
@@ -93,7 +114,27 @@ void handlerDumpingSignal(int sig, siginfo_t *info, void *context)
 	}
     CrashLog_WriteLine(fmt::format("Error: signal {}:", sig));
 #if __ANDROID__
-    CrashLog_WriteLine(to_string(boost::stacktrace::stacktrace()));
+	CrashLog_WriteLine(fmt::format("Fault address: 0x{:016x} (signal code {})", (uintptr_t)info->si_addr, info->si_code));
+#if defined(__aarch64__)
+	{
+		ucontext_t* uc = (ucontext_t*)context;
+		CrashLog_WriteCodeAddress("PC", (uintptr_t)uc->uc_mcontext.pc);
+		CrashLog_WriteCodeAddress("LR", (uintptr_t)uc->uc_mcontext.regs[30]);
+		for (int i = 0; i < 30; i += 3)
+		{
+			std::string line;
+			for (int r = i; r < i + 3 && r < 30; r++)
+				line += fmt::format("x{:<2}={:016x} ", r, (uint64)uc->uc_mcontext.regs[r]);
+			CrashLog_WriteLine(line);
+		}
+		CrashLog_WriteLine(fmt::format("sp ={:016x}", (uint64)uc->uc_mcontext.sp));
+	}
+#endif
+	{
+		boost::stacktrace::stacktrace trace;
+		for (size_t i = 0; i < trace.size(); i++)
+			CrashLog_WriteCodeAddress(fmt::format("#{:<2}", i), (uintptr_t)trace[i].address());
+	}
 #else
 	void* backtraceArray[128];
 	size_t size;

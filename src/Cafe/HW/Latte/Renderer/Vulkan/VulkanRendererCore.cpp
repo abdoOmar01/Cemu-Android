@@ -195,6 +195,8 @@ void compilePipeline_thread(sint32 threadIndex)
 	SetThreadName("compilePl");
 	if (GetConfig().cpu_fast_core_affinity)
 		HostThreadPerformance::MoveCurrentThreadOffFastCores();
+	// run at background priority so that compilation never starves the emulated CPU cores
+	HostThreadPerformance::LowerCurrentThreadPriority();
 #ifdef _WIN32
 	// one thread runs at normal priority while the others run at lower priority
 	if(threadIndex != 0)
@@ -228,6 +230,10 @@ void compilePipelineThread_init()
 		numCompileThreads = 2 + (cpuCoreCount - 3); // 2 plus one additionally for every extra core above 3
 
 	numCompileThreads = std::min(numCompileThreads, 8u); // cap at 8
+#if __ANDROID__
+	// phones have few fast cores and the driver compiler needs a lot of memory per thread
+	numCompileThreads = std::min(numCompileThreads, 4u);
+#endif
 
 	for (uint32_t i = 0; i < numCompileThreads; i++)
 	{

@@ -102,3 +102,18 @@ jobs:
         with:
           name: cemu-android-apk
           path: ./src/android/app/build/outputs/apk/*/*.apk
+
+      - name: Collect unstripped native library
+        run: |
+          mkdir -p native-symbols
+          lib=$(find src/android/app/build/intermediates -path "*arm64-v8a*" -name libCemuAndroid.so -not -path "*stripped*" | head -n 1)
+          echo "Unstripped library: $lib"
+          if [ -n "$lib" ]; then cp "$lib" native-symbols/; ls -l native-symbols; fi
+
+      - name: Upload native symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: cemu-android-native-symbols
+          path: ./native-symbols/
+          if-no-files-found: warn
+          retention-days: 30

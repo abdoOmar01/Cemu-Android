@@ -160,6 +160,7 @@ public:
 		SetThreadName("vkShaderComp");
 		if (GetConfig().cpu_fast_core_affinity)
 			HostThreadPerformance::MoveCurrentThreadOffFastCores();
+		HostThreadPerformance::LowerCurrentThreadPriority();
 		while (m_threadsActive.load(std::memory_order::relaxed))
 		{
 			s_compilationQueueCount.decrementWithWait();

@@ -4,6 +4,7 @@
 #include <sched.h>
 #include <unistd.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #endif
 
 #if __ANDROID__
@@ -264,6 +265,15 @@ namespace HostThreadPerformance
 	{
 #if BOOST_OS_LINUX
 		PinCurrentThreadToOtherCores();
+#endif
+	}
+
+	void LowerCurrentThreadPriority()
+	{
+#if __ANDROID__
+		// on Linux setpriority() with a thread id only affects that thread
+		// nice 10 corresponds to Android's THREAD_PRIORITY_BACKGROUND
+		setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
 #endif
 	}
 
