@@ -1247,9 +1247,13 @@ void LatteTexture_InitGlobalRenderScale()
 // returns true for textures that are most likely render targets with the size of the TV or GamePad screen (or a fraction of it)
 static bool LatteTexture_IsScreenSizedRenderTarget(Latte::E_DIM dim, Latte::E_GX2SURFFMT format, Latte::E_HWTILEMODE tileMode, uint32 width, uint32 height, uint32 depth)
 {
-	if (dim != Latte::E_DIM::DIM_2D && dim != Latte::E_DIM::DIM_2D_MSAA)
+	// 2D arrays are included because games also render to (and copy from) single slices of screen sized arrays
+	// if those stayed at full resolution, copies between them and the scaled 2D render targets would be skipped (e.g. missing sky in SM3DW)
+	// only the width and height are scaled, the number of slices stays the same
+	const bool isArray = dim == Latte::E_DIM::DIM_2D_ARRAY || dim == Latte::E_DIM::DIM_2D_ARRAY_MSAA;
+	if (dim != Latte::E_DIM::DIM_2D && dim != Latte::E_DIM::DIM_2D_MSAA && !isArray)
 		return false;
-	if (depth > 1)
+	if (!isArray && depth > 1)
 		return false;
 	// linear textures are used for CPU access (scan buffers, video frames), data uploaded by the CPU can't be rescaled
 	if (tileMode == Latte::E_HWTILEMODE::TM_LINEAR_GENERAL || tileMode == Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED)
