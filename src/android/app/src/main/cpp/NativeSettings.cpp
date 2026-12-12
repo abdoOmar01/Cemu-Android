@@ -278,6 +278,18 @@ Java_info_cemu_cemu_nativeinterface_NativeSettings_setDirectBufferUploads([[mayb
 	g_config.data().vk_direct_buffer_uploads = enabled;
 }
 
+extern "C" [[maybe_unused]] JNIEXPORT jint JNICALL
+Java_info_cemu_cemu_nativeinterface_NativeSettings_getRenderScalePercent([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz)
+{
+	return g_config.data().render_scale_percent.GetValue();
+}
+
+extern "C" [[maybe_unused]] JNIEXPORT void JNICALL
+Java_info_cemu_cemu_nativeinterface_NativeSettings_setRenderScalePercent([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz, jint percent)
+{
+	g_config.data().render_scale_percent = percent;
+}
+
 extern "C" [[maybe_unused]] JNIEXPORT jboolean JNICALL
 Java_info_cemu_cemu_nativeinterface_NativeSettings_getFastCoreAffinity([[maybe_unused]] JNIEnv* env, [[maybe_unused]] jclass clazz)
 {

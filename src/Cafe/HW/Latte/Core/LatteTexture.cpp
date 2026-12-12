@@ -7,6 +7,7 @@
 #include "Cafe/HW/Latte/LatteAddrLib/LatteAddrLib.h"
 
 #include "Cafe/GraphicPack/GraphicPack2.h"
+#include "config/CemuConfig.h"
 
 #include <boost/container/small_vector.hpp>
 
@@ -1212,6 +1213,62 @@ bool LatteTexture_GX2FormatHasStencil(bool isDepth, Latte::E_GX2SURFFMT format)
 		   format == Latte::E_GX2SURFFMT::D32_S8_FLOAT;
 }
 
+// global render scale, a generic alternative to per-game resolution graphic packs
+// screen sized render targets are created at a lower resolution. Cemu scales viewports, scissors and copies to the effective texture size
+// the value is captured when the GPU thread starts so that it never changes while a game is running
+static float s_globalRenderScale = 1.0f;
+
+void LatteTexture_InitGlobalRenderScale()
+{
+	s_globalRenderScale = 1.0f;
+	sint32 percent = GetConfig().render_scale_percent.GetValue();
+	if (percent >= 100)
+		return;
+	// mixing with a resolution graphic pack would give render targets with different scale factors, let the graphic pack take precedence
+	for (const auto& gp : GraphicPack2::GetActiveGraphicPacks())
+	{
+		for (const auto& rule : gp->GetTextureRules())
+		{
+			if (rule.overwrite_settings.width != -1 || rule.overwrite_settings.height != -1)
+			{
+				cemuLog_log(LogType::Force, "Render scale {}% is ignored because graphic pack \"{}\" changes the resolution", percent, gp->GetName());
+				return;
+			}
+		}
+	}
+	s_globalRenderScale = (float)percent / 100.0f;
+	cemuLog_log(LogType::Force, "Render scale: {}% for screen sized render targets", percent);
+}
+
+// returns true for textures that are most likely render targets with the size of the TV or GamePad screen (or a fraction of it)
+static bool LatteTexture_IsScreenSizedRenderTarget(Latte::E_DIM dim, Latte::E_GX2SURFFMT format, Latte::E_HWTILEMODE tileMode, uint32 width, uint32 height, uint32 depth)
+{
+	if (dim != Latte::E_DIM::DIM_2D && dim != Latte::E_DIM::DIM_2D_MSAA)
+		return false;
+	if (depth > 1)
+		return false;
+	// linear textures are used for CPU access (scan buffers, video frames), data uploaded by the CPU can't be rescaled
+	if (tileMode == Latte::E_HWTILEMODE::TM_LINEAR_GENERAL || tileMode == Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED)
+		return false;
+	// compressed formats can't be render targets
+	if (Latte::IsCompressedFormat(format))
+		return false;
+	static constexpr std::pair<uint32, uint32> kScreenSizes[] = { {1280, 720}, {1920, 1080}, {854, 480} };
+	for (const auto& [screenWidth, screenHeight] : kScreenSizes)
+	{
+		// full, half, quarter and eighth resolution (rounded down or up)
+		for (uint32 shift = 0; shift <= 3; shift++)
+		{
+			uint32 roundUp = (1u << shift) - 1;
+			bool widthMatches = width == (screenWidth >> shift) || width == ((screenWidth + roundUp) >> shift);
+			bool heightMatches = height == (screenHeight >> shift) || height == ((screenHeight + roundUp) >> shift);
+			if (widthMatches && heightMatches)
+				return true;
+		}
+	}
+	return false;
+}
+
 LatteTexture::LatteTexture(Latte::E_DIM dim, MPTR physAddress, MPTR physMipAddress, Latte::E_GX2SURFFMT format, uint32 width, uint32 height, uint32 depth, uint32 pitch, uint32 mipLevels, uint32 swizzle,
 	Latte::E_HWTILEMODE tileMode, bool isDepth)
 {
@@ -1302,6 +1359,15 @@ LatteTexture::LatteTexture(Latte::E_DIM dim, MPTR physAddress, MPTR physMipAddre
 				this->overwriteInfo.anisotropicLevel = rule.overwrite_settings.anistropic_value;
 			}
 		}
+	}
+	// apply global render scale
+	if (s_globalRenderScale < 1.0f && !this->overwriteInfo.hasResolutionOverwrite && !this->overwriteInfo.hasFormatOverwrite &&
+		LatteTexture_IsScreenSizedRenderTarget(dim, format, tileMode, width, height, depth))
+	{
+		this->overwriteInfo.hasResolutionOverwrite = true;
+		this->overwriteInfo.width = std::max<sint32>(1, (sint32)((float)width * s_globalRenderScale + 0.5f));
+		this->overwriteInfo.height = std::max<sint32>(1, (sint32)((float)height * s_globalRenderScale + 0.5f));
+		this->overwriteInfo.depth = depth;
 	}
 	// determine if this texture should ever be mirrored to CPU RAM
 	if (this->tileMode == Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED)

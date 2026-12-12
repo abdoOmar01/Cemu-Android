@@ -68,6 +68,12 @@ object NativeSettings {
     external fun setDirectBufferUploads(value: Boolean)
 
     @JvmStatic
+    external fun getRenderScalePercent(): Int
+
+    @JvmStatic
+    external fun setRenderScalePercent(value: Int)
+
+    @JvmStatic
     external fun getFastCoreAffinity(): Boolean
 
     @JvmStatic

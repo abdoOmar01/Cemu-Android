@@ -222,6 +222,7 @@ void CemuConfig::Load(XMLConfigParser& parser)
 	async_compile = graphic.get("AsyncCompile", async_compile);
 	vk_accurate_barriers = graphic.get("vkAccurateBarriers", true); // this used to be "VulkanAccurateBarriers" but because we changed the default to true in 1.27.1 the option name had to be changed
 	vk_direct_buffer_uploads = graphic.get("vkDirectBufferUploads", true);
+	render_scale_percent = graphic.get("RenderScalePercent", 100);
 
 	auto overlay_node = graphic.get("Overlay");
 	if(overlay_node.valid())
@@ -487,6 +488,7 @@ void CemuConfig::Save(XMLConfigParser& parser)
 	graphic.set("AsyncCompile", async_compile.GetValue());
 	graphic.set("vkAccurateBarriers", vk_accurate_barriers);
 	graphic.set("vkDirectBufferUploads", vk_direct_buffer_uploads);
+	graphic.set("RenderScalePercent", render_scale_percent.GetValue());
 
 	auto overlay_node = graphic.set("Overlay");
 	overlay_node.set("Position", overlay.position);

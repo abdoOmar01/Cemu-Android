@@ -21,6 +21,8 @@ private val SCALING_FILTER_CHOICES = listOf(
     NativeSettings.SCALING_FILTER_NEAREST_NEIGHBOR_FILTER
 )
 
+private val RENDER_SCALE_CHOICES = listOf(100, 85, 75, 66, 50)
+
 @Composable
 fun GraphicsSettingsScreen(navigateBack: () -> Unit, goToCustomDriversSettings: () -> Unit) {
     val supportsLoadingCustomDrivers =
@@ -52,6 +54,16 @@ fun GraphicsSettingsScreen(navigateBack: () -> Unit, goToCustomDriversSettings: 
                 NativeSettings.VSYNC_MODE_DOUBLE_BUFFERING,
                 NativeSettings.VSYNC_MODE_TRIPLE_BUFFERING
             ),
+        )
+        SingleSelection(
+            label = stringResource(R.string.render_scale),
+            initialChoice = NativeSettings::getRenderScalePercent,
+            onChoiceChanged = NativeSettings::setRenderScalePercent,
+            choiceToString = {
+                if (it >= 100) stringResource(R.string.render_scale_native)
+                else stringResource(R.string.render_scale_percent, it)
+            },
+            choices = RENDER_SCALE_CHOICES,
         )
         Toggle(
             label = stringResource(R.string.accurate_barriers),
